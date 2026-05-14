@@ -16,6 +16,7 @@ import { ACTOR_TYPE, APP_INSTALLATION_STATUS, APP_VERSION_STATUS } from "../../d
 import { AppManifestService } from "../app-manifest/app-manifest.service";
 import { AuditService } from "../audit/audit.service";
 import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../audit/audit.types";
+import { ServiceTokensService } from "../service-tokens/service-tokens.service";
 import type { AppManifest } from "../app-manifest/app-manifest.types";
 import type { AppLifecycleResult, AppUpdateResult, InstalledAppView, PermissionDiff } from "./app-installations.types";
 
@@ -65,7 +66,8 @@ export class AppInstallationsService {
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly appManifestService: AppManifestService,
-    private readonly auditService: AuditService
+    private readonly auditService: AuditService,
+    private readonly serviceTokensService: ServiceTokensService
   ) {}
 
   async listInstalledApps(userId: string): Promise<InstalledAppView[]> {
@@ -266,11 +268,18 @@ export class AppInstallationsService {
         throw new Error("Failed to uninstall app");
       }
 
+      const serviceTokenRevocation = await this.serviceTokensService.revokeForAppIfNoActiveInstallations(
+        activeInstallation.definition.id,
+        tx
+      );
+
       await this.recordLifecycleAudit(tx, userId, AUDIT_ACTION.APP_UNINSTALL, updated.id, {
         appId,
         version: activeInstallation.version.version,
         dataPreserved: true,
-        serviceTokensRevoked: false
+        serviceTokensRevoked: serviceTokenRevocation.revoked,
+        serviceTokensRevokedCount: serviceTokenRevocation.revokedCount,
+        activeInstallationsRemaining: serviceTokenRevocation.activeInstallationsRemaining
       });
 
       return updated;

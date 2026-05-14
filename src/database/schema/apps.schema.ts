@@ -133,18 +133,24 @@ export const appSettings = pgTable(
   })
 );
 
-export const serviceTokens = pgTable("service_tokens", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  appDefinitionId: uuid("app_definition_id")
-    .notNull()
-    .references(() => appDefinitions.id, { onDelete: "cascade" }),
-  tokenHash: text("token_hash").notNull(),
-  scopes: jsonb("scopes").notNull().default([]),
-  status: text("status").notNull().default(SERVICE_TOKEN_STATUS.ACTIVE),
-  expiresAt: timestamp("expires_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  revokedAt: timestamp("revoked_at", { withTimezone: true })
-});
+export const serviceTokens = pgTable(
+  "service_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    appDefinitionId: uuid("app_definition_id")
+      .notNull()
+      .references(() => appDefinitions.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    scopes: jsonb("scopes").notNull().default([]),
+    status: text("status").notNull().default(SERVICE_TOKEN_STATUS.ACTIVE),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true })
+  },
+  (table) => ({
+    tokenHashUnique: uniqueIndex("service_tokens_token_hash_unique_idx").on(table.tokenHash)
+  })
+);
 
 export const appDefinitionsRelations = relations(appDefinitions, ({ many }) => ({
   versions: many(appVersions),

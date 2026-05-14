@@ -9,7 +9,9 @@ import { AuditModule } from "./modules/audit/audit.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { CoreAppsModule } from "./modules/core-apps/core-apps.module";
 import { HealthModule } from "./modules/health/health.module";
+import { AppPermissionsModule } from "./modules/app-permissions/app-permissions.module";
 import { SettingsModule } from "./modules/settings/settings.module";
+import { ServiceTokensModule } from "./modules/service-tokens/service-tokens.module";
 
 @Module({
   imports: [
@@ -20,6 +22,8 @@ import { SettingsModule } from "./modules/settings/settings.module";
     }),
     DatabaseModule,
     AuditModule,
+    AppPermissionsModule,
+    ServiceTokensModule,
     AppStoreModule,
     AppInstallationsModule,
     CoreAppsModule,
