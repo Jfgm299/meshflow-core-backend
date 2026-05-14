@@ -7,6 +7,7 @@ export interface AppConfiguration {
   refreshSessionTtlDays: number;
   adminEmail: string | undefined;
   adminPassword: string | undefined;
+  registrySources: string[];
 }
 
 export function configuration(): AppConfiguration {
@@ -18,6 +19,10 @@ export function configuration(): AppConfiguration {
     jwtAccessTtlSeconds: Number(process.env.JWT_ACCESS_TTL_SECONDS ?? 900),
     refreshSessionTtlDays: Number(process.env.REFRESH_SESSION_TTL_DAYS ?? 30),
     adminEmail: process.env.ADMIN_EMAIL,
-    adminPassword: process.env.ADMIN_PASSWORD
+    adminPassword: process.env.ADMIN_PASSWORD,
+    registrySources: (process.env.REGISTRY_SOURCES ?? "")
+      .split(",")
+      .map((source) => source.trim())
+      .filter((source) => source.length > 0)
   };
 }

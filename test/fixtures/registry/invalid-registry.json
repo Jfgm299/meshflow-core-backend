@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0",
+  "apps": [
+    {
+      "id": "expenses",
+      "latestVersion": "not-semver",
+      "manifestUrl": "./valid-expenses-manifest.json",
+      "packageUrl": "https://github.com/Jfgm299/meshflow-app-expenses/releases/download/v1.0.0/package.zip",
+      "checksum": "not-a-checksum"
+    }
+  ]
+}
