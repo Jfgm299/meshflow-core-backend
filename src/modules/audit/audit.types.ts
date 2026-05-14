@@ -1,13 +1,17 @@
 export const AUDIT_ACTION = {
   APP_INSTALL: "app.install",
   APP_UPDATE: "app.update",
-  APP_UNINSTALL: "app.uninstall"
+  APP_UNINSTALL: "app.uninstall",
+  STORAGE_RECORD_CREATE: "storage.record.create",
+  STORAGE_RECORD_UPDATE: "storage.record.update",
+  STORAGE_RECORD_DELETE: "storage.record.delete"
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTION)[keyof typeof AUDIT_ACTION];
 
 export const AUDIT_TARGET_TYPE = {
-  APP_INSTALLATION: "app_installation"
+  APP_INSTALLATION: "app_installation",
+  APP_RECORD: "app_record"
 } as const;
 
 export type AuditTargetType = (typeof AUDIT_TARGET_TYPE)[keyof typeof AUDIT_TARGET_TYPE];
