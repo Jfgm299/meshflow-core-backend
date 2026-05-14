@@ -1,0 +1,13 @@
+import { Module } from "@nestjs/common";
+import { JwtModule } from "@nestjs/jwt";
+import { AppRegistryModule } from "../app-registry/app-registry.module";
+import { JwtAuthGuard } from "../auth/jwt-auth.guard";
+import { RolesGuard } from "../auth/roles.guard";
+import { AppStoreController } from "./app-store.controller";
+
+@Module({
+  imports: [AppRegistryModule, JwtModule],
+  controllers: [AppStoreController],
+  providers: [JwtAuthGuard, RolesGuard]
+})
+export class AppStoreModule {}
