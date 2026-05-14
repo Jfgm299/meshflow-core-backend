@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { DatabaseService } from "../../database/database.service";
 import { roles, userRoles, users } from "../../database/schema";
 import { PasswordService } from "../../common/security/password.service";
+import { CoreAppsService } from "../core-apps/core-apps.service";
 import { ROLE_NAME, type RoleName } from "../roles/role.constants";
 import { RolesService } from "../roles/roles.service";
 
@@ -35,7 +36,8 @@ export class UsersService {
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly rolesService: RolesService,
-    private readonly passwordService: PasswordService
+    private readonly passwordService: PasswordService,
+    private readonly coreAppsService: CoreAppsService
   ) {}
 
   async createUser(input: CreateUserInput): Promise<UserPublicProfile> {
@@ -72,6 +74,8 @@ export class UsersService {
         const role = await this.rolesService.ensureRole(roleName);
         await tx.insert(userRoles).values({ userId: user.id, roleId: role.id }).onConflictDoNothing();
       }
+
+      await this.coreAppsService.installCoreAppsForUser(user.id, tx);
 
       return user;
     });

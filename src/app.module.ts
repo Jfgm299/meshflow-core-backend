@@ -4,7 +4,9 @@ import { configuration } from "./config/configuration";
 import { validateEnvironment } from "./config/env.validation";
 import { DatabaseModule } from "./database/database.module";
 import { AuthModule } from "./modules/auth/auth.module";
+import { CoreAppsModule } from "./modules/core-apps/core-apps.module";
 import { HealthModule } from "./modules/health/health.module";
+import { SettingsModule } from "./modules/settings/settings.module";
 
 @Module({
   imports: [
@@ -14,7 +16,9 @@ import { HealthModule } from "./modules/health/health.module";
       validate: validateEnvironment
     }),
     DatabaseModule,
+    CoreAppsModule,
     AuthModule,
+    SettingsModule,
     HealthModule
   ]
 })

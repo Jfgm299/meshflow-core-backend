@@ -6,8 +6,9 @@ import { sql } from "drizzle-orm";
 import * as request from "supertest";
 import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
-import { userSessions } from "../src/database/schema";
+import { appDefinitions, appInstallations, userSessions } from "../src/database/schema";
 import { AUTH_COOKIE } from "../src/modules/auth/auth.constants";
+import { CORE_APP_ID } from "../src/modules/core-apps/core-app.constants";
 
 const RUN_DATABASE_INTEGRATION_TESTS = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
 
@@ -81,6 +82,21 @@ describeDatabase("Auth flow (integration)", () => {
         expect(body.email).toBe(process.env.ADMIN_EMAIL);
       });
 
+    await expectInstalledCoreApps(databaseService, loginBody.user.id);
+
+    await request(app.getHttpServer())
+      .get("/settings/me")
+      .set("Authorization", `Bearer ${loginBody.accessToken}`)
+      .expect(200)
+      .expect({ preferredLanguage: "es" });
+
+    await request(app.getHttpServer())
+      .patch("/settings/me")
+      .set("Authorization", `Bearer ${loginBody.accessToken}`)
+      .send({ preferredLanguage: "en" })
+      .expect(200)
+      .expect({ preferredLanguage: "en" });
+
     await request(app.getHttpServer())
       .post("/users")
       .set("Authorization", `Bearer ${loginBody.accessToken}`)
@@ -105,6 +121,8 @@ describeDatabase("Auth flow (integration)", () => {
       .expect(201);
 
     const createdUserLoginBody = createdUserLoginResponse.body as AuthResponseBody;
+
+    await expectInstalledCoreApps(databaseService, createdUserLoginBody.user.id);
 
     await request(app.getHttpServer())
       .post("/users")
@@ -131,8 +149,24 @@ describeDatabase("Auth flow (integration)", () => {
   it("rejects protected endpoints without authentication", async () => {
     await request(app.getHttpServer()).get("/auth/me").expect(401);
     await request(app.getHttpServer()).post("/users").send({}).expect(401);
+    await request(app.getHttpServer()).get("/settings/me").expect(401);
   });
 });
+
+async function expectInstalledCoreApps(
+  databaseService: DatabaseService,
+  userId: string
+): Promise<void> {
+  const rows = await databaseService.db
+    .select({ appId: appDefinitions.appId })
+    .from(appInstallations)
+    .innerJoin(appDefinitions, sql`${appInstallations.appDefinitionId} = ${appDefinitions.id}`)
+    .where(sql`${appInstallations.userId} = ${userId} and ${appDefinitions.isCore} = true`);
+
+  const installedCoreAppIds = rows.map((row) => row.appId).sort();
+
+  expect(installedCoreAppIds).toEqual([CORE_APP_ID.APP_STORE, CORE_APP_ID.SETTINGS].sort());
+}
 
 function extractRefreshCookie(rawCookies: unknown): string {
   if (!Array.isArray(rawCookies)) {
