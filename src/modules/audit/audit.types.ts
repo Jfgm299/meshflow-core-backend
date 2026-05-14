@@ -2,6 +2,7 @@ export const AUDIT_ACTION = {
   APP_INSTALL: "app.install",
   APP_UPDATE: "app.update",
   APP_UNINSTALL: "app.uninstall",
+  GATEWAY_REQUEST: "gateway.request",
   STORAGE_RECORD_CREATE: "storage.record.create",
   STORAGE_RECORD_UPDATE: "storage.record.update",
   STORAGE_RECORD_DELETE: "storage.record.delete"

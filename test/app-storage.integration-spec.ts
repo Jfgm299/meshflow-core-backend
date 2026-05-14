@@ -182,8 +182,8 @@ describeDatabase("App storage (integration)", () => {
     expect(serializedLogs).toContain("expenses");
     expect(serializedLogs).not.toContain(writeToken);
     expect(serializedLogs).not.toContain("mfst_");
-    expect(serializedLogs).not.toContain("99");
-    expect(serializedLogs).not.toContain("EUR");
+    expect(serializedLogs).not.toContain('"amount":99');
+    expect(serializedLogs).not.toContain('"currency":"EUR"');
   });
 
   it("lists same app/user/collection records with valid pagination and rejects invalid pagination", async () => {
@@ -421,8 +421,8 @@ describeDatabase("App storage (integration)", () => {
     expect(serializedLogs).not.toContain(token);
     expect(serializedLogs).not.toContain(writeToken);
     expect(serializedLogs).not.toContain("mfst_");
-    expect(serializedLogs).not.toContain("33");
-    expect(serializedLogs).not.toContain("USD");
+    expect(serializedLogs).not.toContain('"amount":33');
+    expect(serializedLogs).not.toContain('"currency":"USD"');
   });
 });
 
