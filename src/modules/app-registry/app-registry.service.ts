@@ -108,7 +108,7 @@ export class AppRegistryService {
               version: resolvedManifest.manifest.version,
               coreCompatibility: resolvedManifest.manifest.compatibility.core,
               manifestUrl: app.manifestUrl,
-              packageUrl: app.packageUrl,
+              packageUrl: this.resolveRelativeUrl(app.manifestUrl, app.packageUrl),
               checksum: app.checksum,
               baseUrl: resolvedManifest.manifest.service.baseUrl,
               healthPath: resolvedManifest.manifest.service.healthPath,
@@ -121,7 +121,7 @@ export class AppRegistryService {
               set: {
                 coreCompatibility: resolvedManifest.manifest.compatibility.core,
                 manifestUrl: app.manifestUrl,
-                packageUrl: app.packageUrl,
+                packageUrl: this.resolveRelativeUrl(app.manifestUrl, app.packageUrl),
                 checksum: app.checksum,
                 baseUrl: resolvedManifest.manifest.service.baseUrl,
                 healthPath: resolvedManifest.manifest.service.healthPath,

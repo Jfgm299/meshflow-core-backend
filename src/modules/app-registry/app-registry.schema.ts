@@ -18,7 +18,7 @@ export const APP_REGISTRY_SCHEMA: JSONSchemaType<AppRegistryDocument> = {
           latestVersion: { type: "string", minLength: 1 },
           manifestUrl: { type: "string", minLength: 1 },
           packageUrl: { type: "string", minLength: 1 },
-          checksum: { type: "string", pattern: "^sha256:[a-fA-F0-9]{64}$" }
+          checksum: { type: "string", pattern: "^(sha256:)?[a-fA-F0-9]{64}$" }
         }
       }
     }

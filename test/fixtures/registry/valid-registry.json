@@ -5,8 +5,8 @@
       "id": "expenses",
       "latestVersion": "1.0.0",
       "manifestUrl": "./valid-expenses-manifest.json",
-      "packageUrl": "https://github.com/Jfgm299/meshflow-app-expenses/releases/download/v1.0.0/package.zip",
-      "checksum": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "packageUrl": "./expenses-package-v1.txt",
+      "checksum": "sha256:8f453d36f85c09ca38aa7786ddb067972d64c96796d297974857c42cf298baf2"
     }
   ]
 }
