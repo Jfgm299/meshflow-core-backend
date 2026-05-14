@@ -3,6 +3,7 @@ import { Test } from "@nestjs/testing";
 import * as request from "supertest";
 import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
+import { AdminSeedService } from "../src/modules/auth/admin-seed.service";
 
 describe("HealthController (integration)", () => {
   let app: INestApplication;
@@ -14,6 +15,10 @@ describe("HealthController (integration)", () => {
       .overrideProvider(DatabaseService)
       .useValue({
         ping: async () => ({ status: "up" })
+      })
+      .overrideProvider(AdminSeedService)
+      .useValue({
+        onModuleInit: async () => undefined
       })
       .compile();
 

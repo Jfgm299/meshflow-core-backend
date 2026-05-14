@@ -3,6 +3,8 @@ import { ConfigService } from "@nestjs/config";
 import { drizzle, NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema";
+import type { NodePgTransaction } from "drizzle-orm/node-postgres";
+import type { ExtractTablesWithRelations } from "drizzle-orm";
 
 const DATABASE_CONNECTION_STATUS = {
   UP: "up",
@@ -15,6 +17,11 @@ export type DatabaseConnectionStatus =
 export interface DatabaseHealth {
   status: DatabaseConnectionStatus;
 }
+
+export type DatabaseTransaction = NodePgTransaction<
+  typeof schema,
+  ExtractTablesWithRelations<typeof schema>
+>;
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
@@ -39,5 +46,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     await this.pool.query("select 1");
 
     return { status: DATABASE_CONNECTION_STATUS.UP };
+  }
+
+  async transaction<T>(callback: (tx: DatabaseTransaction) => Promise<T>): Promise<T> {
+    return this.db.transaction(callback);
   }
 }

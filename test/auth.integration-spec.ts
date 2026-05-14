@@ -1,0 +1,194 @@
+import type { INestApplication } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { Test } from "@nestjs/testing";
+import * as cookieParser from "cookie-parser";
+import { sql } from "drizzle-orm";
+import * as request from "supertest";
+import { AppModule } from "../src/app.module";
+import { DatabaseService } from "../src/database/database.service";
+import { userSessions } from "../src/database/schema";
+import { AUTH_COOKIE } from "../src/modules/auth/auth.constants";
+
+const RUN_DATABASE_INTEGRATION_TESTS = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
+
+const describeDatabase = RUN_DATABASE_INTEGRATION_TESTS ? describe : describe.skip;
+
+interface AuthResponseBody {
+  accessToken: string;
+  user: {
+    id: string;
+    email: string;
+    roles: string[];
+  };
+}
+
+describeDatabase("Auth flow (integration)", () => {
+  let app: INestApplication;
+  let databaseService: DatabaseService;
+
+  beforeAll(async () => {
+    await resetDatabase();
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule]
+    }).compile();
+
+    app = moduleRef.createNestApplication();
+    app.use(cookieParser());
+    await app.init();
+
+    databaseService = createDatabaseService();
+    await databaseService.onModuleInit();
+  });
+
+  afterAll(async () => {
+    if (app) {
+      await app.close();
+    }
+    if (databaseService) {
+      await databaseService.onModuleDestroy();
+    }
+    await resetDatabase();
+  });
+
+  it("logs in, refreshes, reads current user, creates users as admin, and revokes refresh on logout", async () => {
+    const loginResponse = await request(app.getHttpServer())
+      .post("/auth/login")
+      .send({
+        email: process.env.ADMIN_EMAIL,
+        password: process.env.ADMIN_PASSWORD
+      })
+      .expect(201);
+
+    const loginBody = loginResponse.body as AuthResponseBody;
+    const refreshCookie = extractRefreshCookie(loginResponse.headers["set-cookie"]);
+
+    expect(loginBody.accessToken).toEqual(expect.any(String));
+    expect(loginBody.user.roles).toEqual(expect.arrayContaining(["admin", "user"]));
+    expect(refreshCookie).toContain("HttpOnly");
+
+    const refreshToken = extractRefreshTokenValue(refreshCookie);
+    const persistedSessions = await databaseService.db.select().from(userSessions);
+    expect(persistedSessions).toHaveLength(1);
+    expect(persistedSessions[0]?.refreshTokenHash).not.toBe(refreshToken);
+
+    await request(app.getHttpServer())
+      .get("/auth/me")
+      .set("Authorization", `Bearer ${loginBody.accessToken}`)
+      .expect(200)
+      .expect((response) => {
+        const body = response.body as AuthResponseBody["user"];
+        expect(body.email).toBe(process.env.ADMIN_EMAIL);
+      });
+
+    await request(app.getHttpServer())
+      .post("/users")
+      .set("Authorization", `Bearer ${loginBody.accessToken}`)
+      .send({
+        email: "created-user@meshflow.local",
+        password: "created-user-password",
+        displayName: "Created User"
+      })
+      .expect(201)
+      .expect((response) => {
+        const body = response.body as AuthResponseBody["user"];
+        expect(body.email).toBe("created-user@meshflow.local");
+        expect(body.roles).toEqual(["user"]);
+      });
+
+    const createdUserLoginResponse = await request(app.getHttpServer())
+      .post("/auth/login")
+      .send({
+        email: "created-user@meshflow.local",
+        password: "created-user-password"
+      })
+      .expect(201);
+
+    const createdUserLoginBody = createdUserLoginResponse.body as AuthResponseBody;
+
+    await request(app.getHttpServer())
+      .post("/users")
+      .set("Authorization", `Bearer ${createdUserLoginBody.accessToken}`)
+      .send({
+        email: "forbidden-user@meshflow.local",
+        password: "forbidden-password"
+      })
+      .expect(403);
+
+    const refreshResponse = await request(app.getHttpServer())
+      .post("/auth/refresh")
+      .set("Cookie", refreshCookie)
+      .expect(201);
+
+    const refreshBody = refreshResponse.body as AuthResponseBody;
+    expect(refreshBody.accessToken).toEqual(expect.any(String));
+
+    await request(app.getHttpServer()).post("/auth/logout").set("Cookie", refreshCookie).expect(201);
+
+    await request(app.getHttpServer()).post("/auth/refresh").set("Cookie", refreshCookie).expect(401);
+  });
+
+  it("rejects protected endpoints without authentication", async () => {
+    await request(app.getHttpServer()).get("/auth/me").expect(401);
+    await request(app.getHttpServer()).post("/users").send({}).expect(401);
+  });
+});
+
+function extractRefreshCookie(rawCookies: unknown): string {
+  if (!Array.isArray(rawCookies)) {
+    throw new Error("Expected set-cookie header");
+  }
+
+  const refreshCookie = rawCookies.find(
+    (cookie): cookie is string =>
+      typeof cookie === "string" && cookie.startsWith(`${AUTH_COOKIE.REFRESH_TOKEN}=`)
+  );
+
+  if (!refreshCookie) {
+    throw new Error("Refresh cookie was not set");
+  }
+
+  return refreshCookie;
+}
+
+function extractRefreshTokenValue(refreshCookie: string): string {
+  const [cookiePair] = refreshCookie.split(";");
+  const [, value] = cookiePair?.split("=") ?? [];
+
+  if (!value) {
+    throw new Error("Refresh cookie value was not found");
+  }
+
+  return value;
+}
+
+function createDatabaseService(): DatabaseService {
+  const configService = new ConfigService({
+    DATABASE_URL: process.env.DATABASE_URL
+  });
+  return new DatabaseService(configService);
+}
+
+async function resetDatabase(): Promise<void> {
+  const databaseService = createDatabaseService();
+  await databaseService.onModuleInit();
+  await databaseService.db.execute(sql.raw(`
+    truncate table
+      app_records,
+      event_logs,
+      audit_logs,
+      service_tokens,
+      app_settings,
+      app_installations,
+      app_collections,
+      app_permissions,
+      app_versions,
+      app_definitions,
+      user_sessions,
+      user_roles,
+      roles,
+      users
+    cascade
+  `));
+  await databaseService.onModuleDestroy();
+}
