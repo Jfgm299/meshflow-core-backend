@@ -19,6 +19,10 @@ npm run test
 npm run test:integration
 ```
 
+## Local development
+
+See `docs/local-development.md`.
+
 ## Estado
 
 Implementación iniciada desde `docs/v1/00_initial_prd.md` y `docs/v1/01_technical_design.md`.
