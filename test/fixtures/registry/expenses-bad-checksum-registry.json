@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0",
+  "apps": [
+    {
+      "id": "expenses",
+      "latestVersion": "1.0.0",
+      "manifestUrl": "./valid-expenses-manifest.json",
+      "packageUrl": "./expenses-package-corrupt.txt",
+      "checksum": "sha256:8f453d36f85c09ca38aa7786ddb067972d64c96796d297974857c42cf298baf2"
+    }
+  ]
+}

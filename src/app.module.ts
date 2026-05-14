@@ -3,7 +3,9 @@ import { ConfigModule } from "@nestjs/config";
 import { configuration } from "./config/configuration";
 import { validateEnvironment } from "./config/env.validation";
 import { DatabaseModule } from "./database/database.module";
+import { AppInstallationsModule } from "./modules/app-installations/app-installations.module";
 import { AppStoreModule } from "./modules/app-store/app-store.module";
+import { AuditModule } from "./modules/audit/audit.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { CoreAppsModule } from "./modules/core-apps/core-apps.module";
 import { HealthModule } from "./modules/health/health.module";
@@ -17,7 +19,9 @@ import { SettingsModule } from "./modules/settings/settings.module";
       validate: validateEnvironment
     }),
     DatabaseModule,
+    AuditModule,
     AppStoreModule,
+    AppInstallationsModule,
     CoreAppsModule,
     AuthModule,
     SettingsModule,

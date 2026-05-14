@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0",
+  "apps": [
+    {
+      "id": "expenses",
+      "latestVersion": "1.1.0",
+      "manifestUrl": "./expenses-v2-manifest.json",
+      "packageUrl": "./expenses-package-v2.txt",
+      "checksum": "69f9f9dd5e08892c12c34235d3b1fcf5d5680e3dd2e2defa6d6a8d95660dde0b"
+    }
+  ]
+}
