@@ -1,13 +1,40 @@
-name: CI
+name: MeshFlow Core CI
 
 on:
   pull_request:
+    branches:
+      - develop
+      - main
   push:
     branches:
       - main
+      - develop
+      - "feat/**"
+      - "fix/**"
+      - "chore/**"
+      - "docs/**"
+      - "style/**"
+      - "refactor/**"
+      - "perf/**"
+      - "test/**"
+      - "build/**"
+      - "ci/**"
+      - "revert/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meshflow-core-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: true
 
 jobs:
-  quality:
+  backend-checks:
+    name: Backend checks
     runs-on: ubuntu-latest
 
     steps:
@@ -17,7 +44,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 22.13.0
           cache: npm
 
       - name: Install dependencies
