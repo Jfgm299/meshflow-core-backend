@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "service_tokens_token_hash_unique_idx" ON "service_tokens" USING btree ("token_hash");
