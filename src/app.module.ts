@@ -4,6 +4,7 @@ import { configuration } from "./config/configuration";
 import { validateEnvironment } from "./config/env.validation";
 import { DatabaseModule } from "./database/database.module";
 import { AppInstallationsModule } from "./modules/app-installations/app-installations.module";
+import { AppGatewayModule } from "./modules/app-gateway/app-gateway.module";
 import { AppStorageModule } from "./modules/app-storage/app-storage.module";
 import { AppStoreModule } from "./modules/app-store/app-store.module";
 import { AuditModule } from "./modules/audit/audit.module";
@@ -25,6 +26,7 @@ import { ServiceTokensModule } from "./modules/service-tokens/service-tokens.mod
     AuditModule,
     AppPermissionsModule,
     ServiceTokensModule,
+    AppGatewayModule,
     AppStorageModule,
     AppStoreModule,
     AppInstallationsModule,
