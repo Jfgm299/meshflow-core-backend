@@ -21,6 +21,35 @@ export interface AppManifestCompatibilityConfig {
   core: string;
 }
 
+export const APP_MANIFEST_JOB_METHOD = {
+  POST: "POST"
+} as const;
+
+export type AppManifestJobMethod = (typeof APP_MANIFEST_JOB_METHOD)[keyof typeof APP_MANIFEST_JOB_METHOD];
+
+export const APP_MANIFEST_JOB_SCHEDULE_TYPE = {
+  DAILY: "daily"
+} as const;
+
+export type AppManifestJobScheduleType =
+  (typeof APP_MANIFEST_JOB_SCHEDULE_TYPE)[keyof typeof APP_MANIFEST_JOB_SCHEDULE_TYPE];
+
+export interface AppManifestJobScheduleConfig {
+  type: AppManifestJobScheduleType;
+  time: string;
+  timezone: string;
+}
+
+export interface AppManifestJobConfig {
+  id: string;
+  name: string;
+  path: string;
+  method: AppManifestJobMethod;
+  schedule: AppManifestJobScheduleConfig;
+  enabled: boolean;
+  timeoutMs?: number;
+}
+
 export interface AppManifest {
   schemaVersion: string;
   id: string;
@@ -34,6 +63,7 @@ export interface AppManifest {
   settings: AppManifestSettingsConfig;
   collections: AppManifestCollectionConfig[];
   automations: AppManifestAutomationsConfig;
+  jobs?: AppManifestJobConfig[];
 }
 
 export interface ResolvedAppCollectionSchema {
