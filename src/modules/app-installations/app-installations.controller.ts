@@ -1,10 +1,10 @@
 import { Body, Controller, Delete, Get, Param, Post, UseGuards } from "@nestjs/common";
-import { ApiBearerAuth, ApiOkResponse, ApiTags } from "@nestjs/swagger";
+import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { CurrentUser } from "../auth/current-user.decorator";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import type { AuthenticatedUser } from "../auth/auth.types";
 import { AppInstallationsService } from "./app-installations.service";
-import type { AppLifecycleVersionDto } from "./app-installations.dto";
+import { AppLifecycleVersionDto } from "./app-installations.dto";
 import type { AppLifecycleResult, AppUpdateResult, InstalledAppView } from "./app-installations.types";
 
 @ApiTags("my-apps")
@@ -21,6 +21,7 @@ export class AppInstallationsController {
   }
 
   @Post(":appId/install")
+  @ApiBody({ type: AppLifecycleVersionDto, required: false })
   @ApiOkResponse({ description: "Install an app for the current user" })
   async install(
     @CurrentUser() user: AuthenticatedUser,
@@ -31,6 +32,7 @@ export class AppInstallationsController {
   }
 
   @Post(":appId/update")
+  @ApiBody({ type: AppLifecycleVersionDto, required: false })
   @ApiOkResponse({ description: "Update an installed app for the current user" })
   async update(
     @CurrentUser() user: AuthenticatedUser,

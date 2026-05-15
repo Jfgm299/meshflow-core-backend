@@ -3,14 +3,12 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { Test } from "@nestjs/testing";
-import * as cookieParser from "cookie-parser";
 import { eq, sql } from "drizzle-orm";
 import * as request from "supertest";
-import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
 import { auditLogs } from "../src/database/schema";
 import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../src/modules/audit/audit.types";
+import { createTestApp as createConfiguredTestApp } from "./create-test-app";
 
 const RUN_DATABASE_INTEGRATION_TESTS = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
 const describeDatabase = RUN_DATABASE_INTEGRATION_TESTS ? describe : describe.skip;
@@ -43,6 +41,11 @@ interface GatewayJsonBody {
   token?: string;
   statusCode?: number;
   message?: string;
+  error?: {
+    code: string;
+    message: string;
+    requestId?: string;
+  };
 }
 
 describeDatabase("App gateway (integration)", () => {
@@ -197,6 +200,20 @@ describeDatabase("App gateway (integration)", () => {
       .expect(403);
   });
 
+  it("rejects invalid lifecycle bodies at the public boundary", async () => {
+    app = await createTestApp();
+    const admin = await loginAsAdmin(app);
+
+    await request(app.getHttpServer())
+      .post("/my/apps/expenses/install")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .send({ version: 123, unexpected: true })
+      .expect(400)
+      .expect((response) => {
+        expect(response.body).toMatchObject({ error: { code: "VALIDATION_FAILED" } });
+      });
+  });
+
   it("blocks uninstalled apps after uninstall", async () => {
     app = await createTestApp();
     const admin = await prepareInstalledExpenses(app);
@@ -234,7 +251,7 @@ describeDatabase("App gateway (integration)", () => {
       .expect(500)
       .expect((response) => {
         const body = response.body as GatewayJsonBody;
-        expect(body.message).toBe("Remote app returned an error");
+        expect(body.error).toMatchObject({ code: "REMOTE_APP_UNAVAILABLE", message: "Remote app returned an error" });
         const serialized = JSON.stringify(body);
         expect(serialized).not.toContain("stack");
         expect(serialized).not.toContain("mfst_");
@@ -252,7 +269,7 @@ describeDatabase("App gateway (integration)", () => {
       .expect(503)
       .expect((response) => {
         const body = response.body as GatewayJsonBody;
-        expect(body.message).toBe("Remote app is unavailable");
+        expect(body.error).toMatchObject({ code: "REMOTE_APP_UNAVAILABLE", message: "Remote app is unavailable" });
       });
   });
 
@@ -432,11 +449,7 @@ function sendJson(res: ServerResponse, statusCode: number, body: Record<string, 
 
 async function createTestApp(): Promise<INestApplication> {
   process.env.REGISTRY_SOURCES = fixtureUrl("valid-registry.json");
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-  const app = moduleRef.createNestApplication();
-  app.use(cookieParser());
-  await app.init();
-  return app;
+  return createConfiguredTestApp();
 }
 
 async function prepareInstalledExpenses(app: INestApplication): Promise<AuthResponseBody> {

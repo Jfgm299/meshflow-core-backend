@@ -1,13 +1,10 @@
-import { BadRequestException, Body, Controller, Get, Patch, UseGuards } from "@nestjs/common";
-import { ApiBearerAuth, ApiOkResponse, ApiTags } from "@nestjs/swagger";
+import { Body, Controller, Get, Patch, UseGuards } from "@nestjs/common";
+import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { CurrentUser } from "../auth/current-user.decorator";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import type { AuthenticatedUser } from "../auth/auth.types";
+import { UpdateSettingsRequestDto } from "./settings.dto";
 import { SettingsService, type UserSettingsProfile } from "./settings.service";
-
-interface UpdateSettingsRequestBody {
-  preferredLanguage?: string;
-}
 
 @ApiTags("settings")
 @ApiBearerAuth()
@@ -23,15 +20,12 @@ export class SettingsController {
   }
 
   @Patch("me")
+  @ApiBody({ type: UpdateSettingsRequestDto })
   @ApiOkResponse({ description: "Current user settings updated" })
   async updateMySettings(
     @CurrentUser() user: AuthenticatedUser,
-    @Body() body: UpdateSettingsRequestBody
+    @Body() body: UpdateSettingsRequestDto
   ): Promise<UserSettingsProfile> {
-    if (!body.preferredLanguage || body.preferredLanguage.trim().length === 0) {
-      throw new BadRequestException("preferredLanguage is required");
-    }
-
     return this.settingsService.updateUserSettings(user.id, {
       preferredLanguage: body.preferredLanguage
     });

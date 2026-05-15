@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
-import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
+import { ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import {
   CurrentServiceApp,
   RequireAppScopes,
@@ -8,7 +8,8 @@ import {
 import { ServiceTokenGuard } from "../service-tokens/service-token.guard";
 import type { ServiceAppContext } from "../service-tokens/service-token.types";
 import { AppStorageService } from "./app-storage.service";
-import type { AppStoragePagination, AppStorageRecordView, AppStorageRequestContext, AppStorageWriteBody } from "./app-storage.types";
+import { AppStorageWriteDto, StorageListQueryDto } from "./app-storage.dto";
+import type { AppStoragePagination, AppStorageRecordView, AppStorageRequestContext } from "./app-storage.types";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -21,11 +22,6 @@ interface StorageRouteParams {
   recordId?: string;
 }
 
-interface StorageListQuery {
-  limit?: string;
-  offset?: string;
-}
-
 @ApiTags("internal-storage")
 @ApiBearerAuth()
 @UseGuards(ServiceTokenGuard)
@@ -36,10 +32,11 @@ export class AppStorageController {
 
   @Post()
   @RequireAppScopes("storage:write")
+  @ApiBody({ type: AppStorageWriteDto })
   @ApiCreatedResponse({ description: "Storage record created" })
   async create(
     @Param() params: StorageRouteParams,
-    @Body() body: AppStorageWriteBody,
+    @Body() body: AppStorageWriteDto,
     @CurrentServiceApp() serviceApp: ServiceAppContext
   ): Promise<AppStorageRecordView> {
     return this.appStorageService.createRecord(this.toContext(params, serviceApp), this.getRequiredData(body));
@@ -50,7 +47,7 @@ export class AppStorageController {
   @ApiOkResponse({ description: "Storage records" })
   async list(
     @Param() params: StorageRouteParams,
-    @Query() query: StorageListQuery,
+    @Query() query: StorageListQueryDto,
     @CurrentServiceApp() serviceApp: ServiceAppContext
   ): Promise<AppStorageRecordView[]> {
     return this.appStorageService.listRecords(this.toContext(params, serviceApp), this.parsePagination(query));
@@ -72,10 +69,11 @@ export class AppStorageController {
 
   @Patch(":recordId")
   @RequireAppScopes("storage:write")
+  @ApiBody({ type: AppStorageWriteDto })
   @ApiOkResponse({ description: "Storage record updated" })
   async update(
     @Param() params: StorageRouteParams,
-    @Body() body: AppStorageWriteBody,
+    @Body() body: AppStorageWriteDto,
     @CurrentServiceApp() serviceApp: ServiceAppContext
   ): Promise<AppStorageRecordView> {
     if (!params.recordId) {
@@ -112,15 +110,11 @@ export class AppStorageController {
     };
   }
 
-  private getRequiredData(body: AppStorageWriteBody): unknown {
-    if (typeof body !== "object" || body === null || !("data" in body)) {
-      throw new BadRequestException("data is required");
-    }
-
+  private getRequiredData(body: AppStorageWriteDto): unknown {
     return body.data;
   }
 
-  private parsePagination(query: StorageListQuery): AppStoragePagination {
+  private parsePagination(query: StorageListQueryDto): AppStoragePagination {
     return {
       limit: this.parseIntegerQueryParam("limit", query.limit, DEFAULT_LIMIT, MAX_LIMIT),
       offset: this.parseIntegerQueryParam("offset", query.offset, DEFAULT_OFFSET)

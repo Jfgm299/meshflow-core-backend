@@ -3,11 +3,8 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { Test } from "@nestjs/testing";
-import * as cookieParser from "cookie-parser";
 import { eq, sql } from "drizzle-orm";
 import * as request from "supertest";
-import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
 import { appDefinitions, appRecords, auditLogs, eventLogs } from "../src/database/schema";
 import { AuditService } from "../src/modules/audit/audit.service";
@@ -15,6 +12,7 @@ import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../src/modules/audit/audit.type
 import { EventsService } from "../src/modules/events/events.service";
 import { EVENT_TYPE } from "../src/modules/events/events.types";
 import { ServiceTokensService } from "../src/modules/service-tokens/service-tokens.service";
+import { createTestApp as createConfiguredTestApp } from "./create-test-app";
 
 const RUN_DATABASE_INTEGRATION_TESTS = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
 const describeDatabase = RUN_DATABASE_INTEGRATION_TESTS ? describe : describe.skip;
@@ -235,6 +233,27 @@ describeDatabase("App storage (integration)", () => {
       .get(`${recordsPath(admin.user.id)}?limit=101`)
       .set("Authorization", `Bearer ${token}`)
       .expect(400);
+    await request(app.getHttpServer())
+      .get(`${recordsPath(admin.user.id)}?limit=1&unexpected=true`)
+      .set("Authorization", `Bearer ${token}`)
+      .expect(400)
+      .expect((response) => {
+        expect(response.body).toMatchObject({ error: { code: "VALIDATION_FAILED" } });
+      });
+  });
+
+  it("rejects invalid storage write bodies at the public boundary", async () => {
+    app = await createTestApp();
+    const { admin, writeToken } = await prepareStorageApp(app);
+
+    await request(app.getHttpServer())
+      .post(recordsPath(admin.user.id))
+      .set("Authorization", `Bearer ${writeToken}`)
+      .send({ payload: validExpense().data })
+      .expect(400)
+      .expect((response) => {
+        expect(response.body).toMatchObject({ error: { code: "VALIDATION_FAILED" } });
+      });
   });
 
   it("list excludes deleted records and requires storage:read", async () => {
@@ -494,11 +513,7 @@ describeDatabase("App storage (integration)", () => {
 
 async function createTestApp(): Promise<INestApplication> {
   process.env.REGISTRY_SOURCES = fixtureUrl("valid-registry.json");
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-  const app = moduleRef.createNestApplication();
-  app.use(cookieParser());
-  await app.init();
-  return app;
+  return createConfiguredTestApp();
 }
 
 async function prepareStorageApp(app: INestApplication): Promise<PreparedStorageApp> {

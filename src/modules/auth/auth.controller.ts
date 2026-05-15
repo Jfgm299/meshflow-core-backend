@@ -1,16 +1,12 @@
 import { BadRequestException, Body, Controller, Get, Post, Req, Res, UseGuards } from "@nestjs/common";
-import { ApiBearerAuth, ApiOkResponse, ApiTags } from "@nestjs/swagger";
+import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import type { Request, Response } from "express";
 import { AUTH_COOKIE } from "./auth.constants";
+import { LoginRequestDto } from "./auth.dto";
 import { AuthService, type LoginResult, type RefreshResult } from "./auth.service";
 import type { AuthenticatedUser } from "./auth.types";
 import { CurrentUser } from "./current-user.decorator";
 import { JwtAuthGuard } from "./jwt-auth.guard";
-
-interface LoginRequestBody {
-  email?: string;
-  password?: string;
-}
 
 interface AuthResponse {
   accessToken: string;
@@ -23,16 +19,13 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post("login")
+  @ApiBody({ type: LoginRequestDto })
   @ApiOkResponse({ description: "User logged in" })
   async login(
-    @Body() body: LoginRequestBody,
+    @Body() body: LoginRequestDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response
   ): Promise<AuthResponse> {
-    if (!body.email || !body.password) {
-      throw new BadRequestException("email and password are required");
-    }
-
     const result = await this.authService.login({
       email: body.email,
       password: body.password,

@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { BadRequestException, Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import Ajv from "ajv";
 import * as semver from "semver";
 import { eq } from "drizzle-orm";
+import { StructuredLogger } from "../../common/logging/structured-logger";
 import { DatabaseService } from "../../database/database.service";
 import { appCollections, appDefinitions, appPermissions, appVersions } from "../../database/schema";
 import { APP_TYPE, APP_VERSION_STATUS } from "../../database/schema/enums";
@@ -14,7 +15,7 @@ import type { AppRegistryDocument, CatalogAppView, RegistrySyncResult } from "./
 
 @Injectable()
 export class AppRegistryService {
-  private readonly logger = new Logger(AppRegistryService.name);
+  private readonly logger = new StructuredLogger(AppRegistryService.name);
   private readonly ajv = new Ajv({ allErrors: true });
   private readonly validateRegistry = this.ajv.compile(APP_REGISTRY_SCHEMA);
 
@@ -44,7 +45,14 @@ export class AppRegistryService {
         result.syncedVersions += sourceResult.syncedVersions;
         result.failedApps.push(...sourceResult.failedApps);
       } catch (error) {
-        this.logger.warn(`Failed to sync registry ${source}: ${this.getErrorMessage(error)}`);
+        this.logger.warn({
+          event: "registry.source.sync.failed",
+          message: "Failed to sync registry source",
+          details: {
+            source,
+            reason: this.getErrorMessage(error)
+          }
+        });
       }
     }
 
@@ -163,7 +171,14 @@ export class AppRegistryService {
         result.syncedApps += 1;
         result.syncedVersions += 1;
       } catch (error) {
-        result.failedApps.push({ appId: app.id, reason: this.getErrorMessage(error) });
+        const reason = this.getErrorMessage(error);
+        this.logger.warn({
+          event: "registry.app.sync.failed",
+          message: "Failed to sync registry app",
+          appId: app.id,
+          details: { reason }
+        });
+        result.failedApps.push({ appId: app.id, reason });
       }
     }
 
