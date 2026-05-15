@@ -1,13 +1,17 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import * as cookieParser from "cookie-parser";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import * as request from "supertest";
 import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
+import { appDefinitions, appJobDefinitions, appVersions } from "../src/database/schema";
+import { AppRegistryService } from "../src/modules/app-registry/app-registry.service";
 
 const RUN_DATABASE_INTEGRATION_TESTS = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
 
@@ -19,6 +23,9 @@ interface AuthResponseBody {
 
 describeDatabase("App registry sync (integration)", () => {
   let app: INestApplication;
+  let databaseService: DatabaseService;
+  let appRegistryService: AppRegistryService;
+  let tempRegistryDir: string;
 
   beforeAll(async () => {
     await resetDatabase();
@@ -32,6 +39,9 @@ describeDatabase("App registry sync (integration)", () => {
     app = moduleRef.createNestApplication();
     app.use(cookieParser());
     await app.init();
+    databaseService = app.get(DatabaseService);
+    appRegistryService = app.get(AppRegistryService);
+    tempRegistryDir = await mkdtemp(resolve(tmpdir(), "meshflow-registry-"));
   });
 
   afterAll(async () => {
@@ -40,6 +50,10 @@ describeDatabase("App registry sync (integration)", () => {
     }
     await resetDatabase();
     process.env.REGISTRY_SOURCES = "";
+
+    if (tempRegistryDir) {
+      await rm(tempRegistryDir, { recursive: true, force: true });
+    }
   });
 
   it("syncs configured registry sources and lists catalog apps", async () => {
@@ -75,7 +89,209 @@ describeDatabase("App registry sync (integration)", () => {
         expect(response.body.appId).toBe("expenses");
       });
   });
+
+  it("persists job definitions from manifest jobs during registry sync", async () => {
+    const registryUrl = await writeRegistryFixture(tempRegistryDir, "jobs-app", [
+      createManifestJob({ id: "daily-sync", name: "Daily sync", timeoutMs: 5000 }),
+      createManifestJob({ id: "daily-report", name: "Daily report", path: "/jobs/report", enabled: false })
+    ]);
+
+    await expect(appRegistryService.syncSources([registryUrl])).resolves.toEqual({
+      syncedApps: 1,
+      syncedVersions: 1,
+      failedApps: []
+    });
+
+    const definitions = await readJobDefinitions("jobs-app");
+
+    expect(definitions).toEqual([
+      expect.objectContaining({
+        jobId: "daily-report",
+        name: "Daily report",
+        path: "/jobs/report",
+        method: "POST",
+        scheduleJson: { type: "daily", time: "03:30", timezone: "UTC" },
+        enabled: false,
+        timeoutMs: null
+      }),
+      expect.objectContaining({
+        jobId: "daily-sync",
+        name: "Daily sync",
+        path: "/jobs/daily-sync",
+        method: "POST",
+        scheduleJson: { type: "daily", time: "03:30", timezone: "UTC" },
+        enabled: true,
+        timeoutMs: 5000
+      })
+    ]);
+  });
+
+  it("replaces stale job definitions when the same app version is re-synced", async () => {
+    const firstRegistryUrl = await writeRegistryFixture(tempRegistryDir, "replace-jobs-app", [
+      createManifestJob({ id: "old-job", name: "Old job" })
+    ]);
+    await appRegistryService.syncSources([firstRegistryUrl]);
+
+    const secondRegistryUrl = await writeRegistryFixture(tempRegistryDir, "replace-jobs-app", [
+      createManifestJob({ id: "new-job", name: "New job", path: "/jobs/new" })
+    ]);
+    await appRegistryService.syncSources([secondRegistryUrl]);
+
+    await expect(readJobDefinitions("replace-jobs-app")).resolves.toEqual([
+      expect.objectContaining({ jobId: "new-job", name: "New job", path: "/jobs/new" })
+    ]);
+
+    const noJobsRegistryUrl = await writeRegistryFixture(tempRegistryDir, "replace-jobs-app", []);
+    await appRegistryService.syncSources([noJobsRegistryUrl]);
+
+    await expect(readJobDefinitions("replace-jobs-app")).resolves.toEqual([]);
+  });
+
+  it("enforces unique job ids for the same app version", async () => {
+    const registryUrl = await writeRegistryFixture(tempRegistryDir, "unique-jobs-app", [
+      createManifestJob({ id: "unique-job", name: "Unique job" })
+    ]);
+    await appRegistryService.syncSources([registryUrl]);
+
+    const [version] = await databaseService.db
+      .select({ id: appVersions.id })
+      .from(appVersions)
+      .innerJoin(appDefinitions, eq(appVersions.appDefinitionId, appDefinitions.id))
+      .where(eq(appDefinitions.appId, "unique-jobs-app"));
+
+    if (!version) {
+      throw new Error("Expected unique-jobs-app version to exist");
+    }
+
+    await expect(
+      databaseService.db.insert(appJobDefinitions).values({
+        appVersionId: version.id,
+        jobId: "unique-job",
+        name: "Duplicate unique job",
+        path: "/jobs/duplicate",
+        method: "POST",
+        scheduleJson: { type: "daily", time: "03:30", timezone: "UTC" },
+        enabled: true
+      })
+    ).rejects.toThrow();
+  });
+
+  async function readJobDefinitions(appId: string): Promise<Array<typeof appJobDefinitions.$inferSelect>> {
+    return databaseService.db
+      .select({
+        id: appJobDefinitions.id,
+        appVersionId: appJobDefinitions.appVersionId,
+        jobId: appJobDefinitions.jobId,
+        name: appJobDefinitions.name,
+        path: appJobDefinitions.path,
+        method: appJobDefinitions.method,
+        scheduleJson: appJobDefinitions.scheduleJson,
+        enabled: appJobDefinitions.enabled,
+        timeoutMs: appJobDefinitions.timeoutMs,
+        createdAt: appJobDefinitions.createdAt,
+        updatedAt: appJobDefinitions.updatedAt
+      })
+      .from(appJobDefinitions)
+      .innerJoin(appVersions, eq(appJobDefinitions.appVersionId, appVersions.id))
+      .innerJoin(appDefinitions, eq(appVersions.appDefinitionId, appDefinitions.id))
+      .where(eq(appDefinitions.appId, appId))
+      .orderBy(appJobDefinitions.jobId);
+  }
 });
+
+interface ManifestJobFixture {
+  id: string;
+  name: string;
+  path: string;
+  method: "POST";
+  schedule: ManifestJobScheduleFixture;
+  enabled: boolean;
+  timeoutMs?: number;
+}
+
+interface ManifestJobScheduleFixture {
+  type: "daily";
+  time: string;
+  timezone: string;
+}
+
+interface ManifestJobFixtureOverrides {
+  id: string;
+  name: string;
+  path?: string;
+  enabled?: boolean;
+  timeoutMs?: number;
+}
+
+function createManifestJob(overrides: ManifestJobFixtureOverrides): ManifestJobFixture {
+  return {
+    id: overrides.id,
+    name: overrides.name,
+    path: overrides.path ?? `/jobs/${overrides.id}`,
+    method: "POST",
+    schedule: { type: "daily", time: "03:30", timezone: "UTC" },
+    enabled: overrides.enabled ?? true,
+    ...(overrides.timeoutMs === undefined ? {} : { timeoutMs: overrides.timeoutMs })
+  };
+}
+
+async function writeRegistryFixture(
+  directory: string,
+  appId: string,
+  jobs: ManifestJobFixture[]
+): Promise<string> {
+  const manifestFileName = `${appId}-manifest.json`;
+  const registryFileName = `${appId}-registry.json`;
+
+  await writeFile(
+    resolve(directory, manifestFileName),
+    JSON.stringify(
+      {
+        schemaVersion: "1.0",
+        id: appId,
+        name: appId,
+        version: "1.0.0",
+        type: "remote-service",
+        publisher: "meshflow",
+        compatibility: { core: ">=1.0.0" },
+        service: {
+          baseUrl: "http://localhost:4010",
+          healthPath: "/health",
+          openapiPath: "/openapi.json"
+        },
+        permissions: [],
+        settings: { schema: "./settings.schema.json" },
+        collections: [],
+        automations: { manifest: "./automations.json" },
+        ...(jobs.length === 0 ? {} : { jobs })
+      },
+      null,
+      2
+    )
+  );
+
+  await writeFile(
+    resolve(directory, registryFileName),
+    JSON.stringify(
+      {
+        schemaVersion: "1.0",
+        apps: [
+          {
+            id: appId,
+            latestVersion: "1.0.0",
+            manifestUrl: `./${manifestFileName}`,
+            packageUrl: "./package.txt",
+            checksum: "sha256:8f453d36f85c09ca38aa7786ddb067972d64c96796d297974857c42cf298baf2"
+          }
+        ]
+      },
+      null,
+      2
+    )
+  );
+
+  return pathToFileURL(resolve(directory, registryFileName)).toString();
+}
 
 async function loginAsAdmin(app: INestApplication): Promise<string> {
   const loginResponse = await request(app.getHttpServer())
@@ -99,6 +315,7 @@ async function resetDatabase(): Promise<void> {
       service_tokens,
       app_settings,
       app_installations,
+      app_job_definitions,
       app_collections,
       app_permissions,
       app_versions,

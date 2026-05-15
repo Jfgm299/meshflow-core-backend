@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm";
-import { boolean, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { APP_INSTALLATION_STATUS, APP_TYPE, APP_VERSION_STATUS, SERVICE_TOKEN_STATUS } from "./enums";
 import { users } from "./users.schema";
 
@@ -111,6 +111,31 @@ export const appCollections = pgTable(
   })
 );
 
+export const appJobDefinitions = pgTable(
+  "app_job_definitions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    appVersionId: uuid("app_version_id")
+      .notNull()
+      .references(() => appVersions.id, { onDelete: "cascade" }),
+    jobId: text("job_id").notNull(),
+    name: text("name").notNull(),
+    path: text("path").notNull(),
+    method: text("method").notNull(),
+    scheduleJson: jsonb("schedule_json").notNull(),
+    enabled: boolean("enabled").notNull(),
+    timeoutMs: integer("timeout_ms"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => ({
+    appJobDefinitionUnique: uniqueIndex("app_job_definitions_app_version_id_job_id_unique_idx").on(
+      table.appVersionId,
+      table.jobId
+    )
+  })
+);
+
 export const appSettings = pgTable(
   "app_settings",
   {
@@ -166,7 +191,15 @@ export const appVersionsRelations = relations(appVersions, ({ one, many }) => ({
   }),
   permissions: many(appPermissions),
   collections: many(appCollections),
+  jobDefinitions: many(appJobDefinitions),
   installations: many(appInstallations)
+}));
+
+export const appJobDefinitionsRelations = relations(appJobDefinitions, ({ one }) => ({
+  appVersion: one(appVersions, {
+    fields: [appJobDefinitions.appVersionId],
+    references: [appVersions.id]
+  })
 }));
 
 export const appInstallationsRelations = relations(appInstallations, ({ one }) => ({
