@@ -75,6 +75,8 @@ When the API is running, Swagger UI is exposed at:
 
 The OpenAPI document includes bearer authentication metadata and tags for auth, users, settings, app-store, app lifecycle, gateway, and internal storage endpoints.
 
+Los documentos de planificación del futuro App Jobs Scheduler viven en `docs/app-jobs-scheduler/`.
+
 ## Error format
 
 Public HTTP errors use the MeshFlow envelope:
