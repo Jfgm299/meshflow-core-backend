@@ -28,7 +28,7 @@ export class JwtAuthGuard implements CanActivate {
 
     try {
       const payload = await this.jwtService.verifyAsync<AccessTokenPayload>(token, {
-        secret: this.configService.getOrThrow<string>("JWT_ACCESS_SECRET")
+        secret: this.configService.getOrThrow<string>("jwtAccessSecret")
       });
 
       request.user = {

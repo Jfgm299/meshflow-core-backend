@@ -2,6 +2,7 @@ import type { ActorType } from "../../database/schema/enums";
 
 export const AUDIT_ACTION = {
   APP_INSTALL: "app.install",
+  APP_REINSTALL: "app.reinstall",
   APP_UPDATE: "app.update",
   APP_UNINSTALL: "app.uninstall",
   GATEWAY_REQUEST: "gateway.request",

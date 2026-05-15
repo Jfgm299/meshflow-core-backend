@@ -8,11 +8,17 @@ import { AdminSeedService } from "../src/modules/auth/admin-seed.service";
 
 interface OpenApiDocument {
   openapi: string;
-  paths: Record<string, unknown>;
+  paths: Record<string, Record<string, OpenApiOperation>>;
   tags?: Array<{ name: string }>;
   components?: {
     securitySchemes?: Record<string, unknown>;
   };
+}
+
+interface OpenApiOperation {
+  summary?: string;
+  description?: string;
+  tags?: string[];
 }
 
 interface MeshFlowErrorBody {
@@ -62,12 +68,27 @@ describe("OpenAPI, errors, validation, and logging (integration)", () => {
         const body = response.body as OpenApiDocument;
         expect(body.openapi).toMatch(/^3\./);
         expect(Object.keys(body.paths)).toEqual(
-          expect.arrayContaining(["/auth/login", "/auth/me", "/users", "/settings/me", "/my/apps", "/app-store/apps"])
+          expect.arrayContaining([
+            "/auth/login",
+            "/auth/register",
+            "/auth/me",
+            "/users",
+            "/settings/me",
+            "/my/apps",
+            "/my/apps/{appId}/reinstall",
+            "/app-store/apps"
+          ])
         );
         expect(body.tags?.map((tag) => tag.name)).toEqual(
           expect.arrayContaining(["auth", "users", "settings", "app-store", "my-apps", "app-gateway"])
         );
         expect(body.components?.securitySchemes?.bearer).toBeDefined();
+
+        const appGatewayOperation = Object.values(body.paths)
+          .flatMap((pathItem) => Object.values(pathItem))
+          .find((operation) => operation.tags?.includes("app-gateway"));
+        expect(appGatewayOperation?.description).toContain("active installation");
+        expect(appGatewayOperation?.description).toContain("strips client-supplied secrets");
       });
   });
 

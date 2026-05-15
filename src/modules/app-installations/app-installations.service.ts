@@ -247,6 +247,54 @@ export class AppInstallationsService {
     };
   }
 
+  async reinstall(userId: string, appId: string, requestedVersion?: string): Promise<AppLifecycleResult> {
+    const activeInstallation = await this.getActiveInstallation(userId, appId);
+    const targetVersion = requestedVersion
+      ? await this.resolveVersion(activeInstallation.definition.id, requestedVersion)
+      : await this.resolveVersion(activeInstallation.definition.id, activeInstallation.version.version);
+
+    this.validatePersistedManifest(targetVersion, appId);
+    await this.verifyChecksum(targetVersion);
+    await this.verifyHealthcheck(targetVersion);
+
+    const installation = await this.databaseService.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(appInstallations)
+        .set({
+          appVersionId: targetVersion.id,
+          status: APP_INSTALLATION_STATUS.INSTALLED,
+          updatedAt: new Date(),
+          uninstalledAt: null
+        })
+        .where(eq(appInstallations.id, activeInstallation.id))
+        .returning();
+
+      if (!updated) {
+        throw new Error("Failed to reinstall app");
+      }
+
+      await this.recordLifecycleAudit(tx, userId, AUDIT_ACTION.APP_REINSTALL, updated.id, buildLifecycleAuditMetadata({
+        appId,
+        fromVersion: activeInstallation.version.version,
+        toVersion: targetVersion.version,
+        dataPreserved: true
+      }));
+
+      return updated;
+    });
+
+    const latestVersion = await this.resolveLatestAvailableVersion(activeInstallation.definition.id);
+
+    return {
+      installation: this.toInstalledAppView({
+        installation,
+        definition: activeInstallation.definition,
+        version: targetVersion,
+        latestVersion: latestVersion.version
+      })
+    };
+  }
+
   async uninstall(userId: string, appId: string): Promise<AppLifecycleResult> {
     const activeInstallation = await this.getActiveInstallation(userId, appId);
 

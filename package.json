@@ -5,6 +5,9 @@
   "description": "MeshFlow Core Backend",
   "license": "UNLICENSED",
   "scripts": {
+    "dev:env": "test -f .env || cp .env.example .env",
+    "dev:db": "docker compose up -d postgres",
+    "dev:local": "npm run start:dev",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "db:generate": "drizzle-kit generate",

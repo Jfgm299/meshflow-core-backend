@@ -159,6 +159,61 @@ describeDatabase("Auth flow (integration)", () => {
     await request(app.getHttpServer()).post("/auth/refresh").set("Cookie", refreshCookie).expect(401);
   });
 
+  it("registers a public non-admin user with core apps and session credentials", async () => {
+    const registerResponse = await request(app.getHttpServer())
+      .post("/auth/register")
+      .send({
+        email: "registered-user@meshflow.local",
+        password: "registered-user-password",
+        displayName: "Registered User"
+      })
+      .expect(201);
+
+    const registerBody = registerResponse.body as AuthResponseBody;
+    const refreshCookie = extractRefreshCookie(registerResponse.headers["set-cookie"]);
+
+    expect(registerBody.accessToken).toEqual(expect.any(String));
+    expect(registerBody.user.email).toBe("registered-user@meshflow.local");
+    expect(registerBody.user.roles).toEqual(["user"]);
+    expect(registerBody.user.roles).not.toContain("admin");
+    expect(refreshCookie).toContain("HttpOnly");
+
+    await request(app.getHttpServer())
+      .get("/auth/me")
+      .set("Authorization", `Bearer ${registerBody.accessToken}`)
+      .expect(200)
+      .expect((response) => {
+        const body = response.body as AuthResponseBody["user"];
+        expect(body.email).toBe("registered-user@meshflow.local");
+        expect(body.roles).toEqual(["user"]);
+      });
+
+    await expectInstalledCoreApps(databaseService, registerBody.user.id);
+
+    await request(app.getHttpServer())
+      .post("/auth/register")
+      .send({
+        email: "registered-user@meshflow.local",
+        password: "another-password"
+      })
+      .expect(409)
+      .expect((response) => {
+        expect(response.body).toMatchObject({ error: { code: "CONFLICT" } });
+      });
+
+    await request(app.getHttpServer())
+      .post("/auth/register")
+      .send({
+        email: "wannabe-admin@meshflow.local",
+        password: "registered-user-password",
+        role: "admin"
+      })
+      .expect(400)
+      .expect((response) => {
+        expect(response.body).toMatchObject({ error: { code: "VALIDATION_FAILED" } });
+      });
+  });
+
   it("rejects protected endpoints without authentication", async () => {
     await expectMeshFlowError(request(app.getHttpServer()).get("/auth/me"), 401, "UNAUTHENTICATED");
     await expectMeshFlowError(request(app.getHttpServer()).post("/users").send({}), 401, "UNAUTHENTICATED");
