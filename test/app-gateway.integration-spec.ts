@@ -10,6 +10,7 @@ import * as request from "supertest";
 import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
 import { auditLogs } from "../src/database/schema";
+import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../src/modules/audit/audit.types";
 
 const RUN_DATABASE_INTEGRATION_TESTS = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
 const describeDatabase = RUN_DATABASE_INTEGRATION_TESTS ? describe : describe.skip;
@@ -296,15 +297,39 @@ describeDatabase("App gateway (integration)", () => {
     let gatewayAuditLogs = await readGatewayAuditLogs(databaseService);
     expect(gatewayAuditLogs).toHaveLength(0);
 
-    await request(app.getHttpServer())
-      .post("/apps/expenses/api/echo")
-      .set("Authorization", `Bearer ${admin.accessToken}`)
-      .send({ ok: true })
-      .expect(200);
+    for (const method of ["post", "put", "patch", "delete"] as const) {
+      await request(app.getHttpServer())
+        [method]("/apps/expenses/api/echo")
+        .set("Authorization", `Bearer ${admin.accessToken}`)
+        .set("Cookie", "meshflow_refresh=secret-cookie")
+        .set("X-Service-Token", "mfst_clientsecret")
+        .send({ password: "gateway-password", secret: "gateway-secret", ok: true })
+        .expect(200);
+    }
+
     gatewayAuditLogs = await readGatewayAuditLogs(databaseService);
-    expect(gatewayAuditLogs).toHaveLength(1);
-    expect(JSON.stringify(gatewayAuditLogs)).not.toContain(admin.accessToken);
-    expect(JSON.stringify(gatewayAuditLogs)).not.toContain("mfst_");
+    expect(gatewayAuditLogs).toHaveLength(4);
+    expect(gatewayAuditLogs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          actorType: "user",
+          actorId: admin.user.id,
+          action: AUDIT_ACTION.GATEWAY_REQUEST,
+          targetType: AUDIT_TARGET_TYPE.APP_INSTALLATION,
+          metadata: expect.objectContaining({ appId: "expenses", appVersion: "1.0.0", method: "POST" })
+        }),
+        expect.objectContaining({ metadata: expect.objectContaining({ method: "PUT" }) }),
+        expect.objectContaining({ metadata: expect.objectContaining({ method: "PATCH" }) }),
+        expect.objectContaining({ metadata: expect.objectContaining({ method: "DELETE" }) })
+      ])
+    );
+    const serializedLogs = JSON.stringify(gatewayAuditLogs);
+    expect(serializedLogs).not.toContain(admin.accessToken);
+    expect(serializedLogs).not.toContain("mfst_");
+    expect(serializedLogs).not.toContain("meshflow_refresh");
+    expect(serializedLogs).not.toContain("gateway-password");
+    expect(serializedLogs).not.toContain("gateway-secret");
+    expect(extractCreatedAt(gatewayAuditLogs[0])).toBeInstanceOf(Date);
   });
 });
 
@@ -465,7 +490,15 @@ function createDatabaseService(): DatabaseService {
 }
 
 async function readGatewayAuditLogs(databaseService: DatabaseService): Promise<unknown[]> {
-  return databaseService.db.select().from(auditLogs).where(eq(auditLogs.action, "gateway.request"));
+  return databaseService.db.select().from(auditLogs).where(eq(auditLogs.action, AUDIT_ACTION.GATEWAY_REQUEST));
+}
+
+function extractCreatedAt(log: unknown): Date | undefined {
+  return isRecord(log) && log.createdAt instanceof Date ? log.createdAt : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 async function resetDatabase(): Promise<void> {

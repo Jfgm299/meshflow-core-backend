@@ -17,8 +17,10 @@ import {
 } from "../../database/schema";
 import { ACTOR_TYPE, APP_INSTALLATION_STATUS } from "../../database/schema/enums";
 import { AppPermissionsService } from "../app-permissions/app-permissions.service";
+import { buildStorageAuditMetadata } from "../audit/audit-log-builders";
 import { AuditService } from "../audit/audit.service";
 import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../audit/audit.types";
+import { buildStorageEventPayload } from "../events/event-log-builders";
 import { EventsService } from "../events/events.service";
 import { EVENT_TYPE, type EventType } from "../events/events.types";
 import type { AppStoragePagination, AppStorageRecordView, AppStorageRequestContext } from "./app-storage.types";
@@ -251,11 +253,7 @@ export class AppStorageService {
         action: auditAction,
         targetType: AUDIT_TARGET_TYPE.APP_RECORD,
         targetId: recordId,
-        metadata: {
-          appId: context.appId,
-          userId: context.userId,
-          collection: context.collection
-        }
+        metadata: buildStorageAuditMetadata({ appId: context.appId, userId: context.userId, collection: context.collection })
       },
       tx
     );
@@ -265,7 +263,7 @@ export class AppStorageService {
         eventType,
         appDefinitionId: context.serviceApp.appDefinitionId,
         userId: context.userId,
-        payload: { recordId, collection: context.collection }
+        payload: buildStorageEventPayload({ recordId, collection: context.collection })
       },
       tx
     );

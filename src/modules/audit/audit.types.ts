@@ -1,3 +1,5 @@
+import type { ActorType } from "../../database/schema/enums";
+
 export const AUDIT_ACTION = {
   APP_INSTALL: "app.install",
   APP_UPDATE: "app.update",
@@ -18,10 +20,37 @@ export const AUDIT_TARGET_TYPE = {
 export type AuditTargetType = (typeof AUDIT_TARGET_TYPE)[keyof typeof AUDIT_TARGET_TYPE];
 
 export interface AuditLogInput {
-  actorType: string;
+  actorType: ActorType;
   actorId: string;
   action: AuditAction;
   targetType: AuditTargetType;
   targetId: string;
-  metadata: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+}
+
+export interface LifecycleAuditMetadataInput {
+  appId: string;
+  version?: string;
+  fromVersion?: string;
+  toVersion?: string;
+  reactivated?: boolean;
+  permissionDiff?: unknown;
+  dataPreserved?: boolean;
+  serviceTokensRevoked?: boolean;
+  serviceTokensRevokedCount?: number;
+  activeInstallationsRemaining?: number;
+}
+
+export interface StorageAuditMetadataInput {
+  appId: string;
+  userId: string;
+  collection: string;
+}
+
+export interface GatewayAuditMetadataInput {
+  appId: string;
+  appVersion: string;
+  method: string;
+  remoteStatus: number;
+  requestId: string;
 }

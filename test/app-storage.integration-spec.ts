@@ -10,6 +10,10 @@ import * as request from "supertest";
 import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
 import { appDefinitions, appRecords, auditLogs, eventLogs } from "../src/database/schema";
+import { AuditService } from "../src/modules/audit/audit.service";
+import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../src/modules/audit/audit.types";
+import { EventsService } from "../src/modules/events/events.service";
+import { EVENT_TYPE } from "../src/modules/events/events.types";
 import { ServiceTokensService } from "../src/modules/service-tokens/service-tokens.service";
 
 const RUN_DATABASE_INTEGRATION_TESTS = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
@@ -175,6 +179,7 @@ describeDatabase("App storage (integration)", () => {
 
     const record = await createExpenseRecord(app, admin.user.id, writeToken, { amount: 99, currency: "EUR" });
     const serializedLogs = JSON.stringify(await readAuditAndEventLogs(databaseService));
+    const logs = await readAuditAndEventLogs(databaseService);
 
     expect(serializedLogs).toContain("storage.record.create");
     expect(serializedLogs).toContain("storage.record.created");
@@ -184,6 +189,22 @@ describeDatabase("App storage (integration)", () => {
     expect(serializedLogs).not.toContain("mfst_");
     expect(serializedLogs).not.toContain('"amount":99');
     expect(serializedLogs).not.toContain('"currency":"EUR"');
+    expect(logs.audit).toHaveLength(1);
+    expect(logs.events).toHaveLength(1);
+    expect(logs.audit[0]).toMatchObject({
+      actorType: "app",
+      action: AUDIT_ACTION.STORAGE_RECORD_CREATE,
+      targetType: AUDIT_TARGET_TYPE.APP_RECORD,
+      targetId: record.id,
+      metadata: { appId: "expenses", userId: admin.user.id, collection: "expenses" }
+    });
+    expect(logs.events[0]).toMatchObject({
+      eventType: EVENT_TYPE.STORAGE_RECORD_CREATED,
+      userId: admin.user.id,
+      payload: { recordId: record.id, collection: "expenses" }
+    });
+    expect(extractCreatedAt(logs.audit[0])).toBeInstanceOf(Date);
+    expect(extractCreatedAt(logs.events[0])).toBeInstanceOf(Date);
   });
 
   it("lists same app/user/collection records with valid pagination and rejects invalid pagination", async () => {
@@ -304,8 +325,11 @@ describeDatabase("App storage (integration)", () => {
     await expectStorageSideEffectCounts(databaseService, countsAfterValidUpdate.records, countsAfterValidUpdate.audit, countsAfterValidUpdate.events);
 
     const serializedLogs = JSON.stringify(await readAuditAndEventLogs(databaseService));
+    const logs = await readAuditAndEventLogs(databaseService);
     expect(serializedLogs).toContain("storage.record.update");
     expect(serializedLogs).toContain("storage.record.updated");
+    expect(logs.audit.filter((log) => extractAction(log) === AUDIT_ACTION.STORAGE_RECORD_UPDATE)).toHaveLength(1);
+    expect(logs.events.filter((log) => extractEventType(log) === EVENT_TYPE.STORAGE_RECORD_UPDATED)).toHaveLength(1);
   });
 
   it("rejects updates for deleted or wrong-user records and requires storage:write", async () => {
@@ -365,8 +389,11 @@ describeDatabase("App storage (integration)", () => {
       .expect(403);
 
     const serializedLogs = JSON.stringify(await readAuditAndEventLogs(databaseService));
+    const logs = await readAuditAndEventLogs(databaseService);
     expect(serializedLogs).toContain("storage.record.delete");
     expect(serializedLogs).toContain("storage.record.deleted");
+    expect(logs.audit.filter((log) => extractAction(log) === AUDIT_ACTION.STORAGE_RECORD_DELETE)).toHaveLength(1);
+    expect(logs.events.filter((log) => extractEventType(log) === EVENT_TYPE.STORAGE_RECORD_DELETED)).toHaveLength(1);
   });
 
   it("denies cross-app route/token mismatches and cannot access manually seeded cross-app records", async () => {
@@ -423,6 +450,45 @@ describeDatabase("App storage (integration)", () => {
     expect(serializedLogs).not.toContain("mfst_");
     expect(serializedLogs).not.toContain('"amount":33');
     expect(serializedLogs).not.toContain('"currency":"USD"');
+  });
+
+  it("redacts secrets from serialized audit metadata and event payloads", async () => {
+    app = await createTestApp();
+    databaseService = createDatabaseService();
+    await databaseService.onModuleInit();
+    const { admin } = await prepareStorageApp(app);
+    const [definition] = await databaseService.db
+      .select({ id: appDefinitions.id })
+      .from(appDefinitions)
+      .where(eq(appDefinitions.appId, "expenses"));
+    expect(definition).toBeDefined();
+
+    await app.get(AuditService).record({
+      actorType: "app",
+      actorId: "service-token-row-id",
+      action: AUDIT_ACTION.STORAGE_RECORD_CREATE,
+      targetType: AUDIT_TARGET_TYPE.APP_RECORD,
+      targetId: "manual-target",
+      metadata: unsafeLogObject()
+    });
+    await app.get(EventsService).record({
+      eventType: EVENT_TYPE.STORAGE_RECORD_CREATED,
+      appDefinitionId: definition?.id ?? "00000000-0000-0000-0000-000000000000",
+      userId: admin.user.id,
+      payload: unsafeLogObject()
+    });
+
+    const serializedLogs = JSON.stringify(await readAuditAndEventLogs(databaseService));
+    expect(serializedLogs).not.toContain("mfst_");
+    expect(serializedLogs).not.toContain("eyJ");
+    expect(serializedLogs).not.toContain("meshflow_refresh");
+    expect(serializedLogs).not.toContain("authorization");
+    expect(serializedLogs).not.toContain("super-password");
+    expect(serializedLogs).not.toContain("plain-secret");
+    expect(serializedLogs).not.toContain("DATABASE_URL=postgres");
+    expect(serializedLogs).not.toContain("postgres://meshflow");
+    expect(serializedLogs).not.toContain("full-storage-value");
+    expect(serializedLogs).toContain("[redacted]");
   });
 });
 
@@ -557,6 +623,39 @@ async function readAuditAndEventLogs(databaseService: DatabaseService): Promise<
       )
   ]);
   return { audit, events };
+}
+
+function unsafeLogObject(): Record<string, unknown> {
+  return {
+    appId: "expenses",
+    authorization: "Bearer eyJabc.def.ghi",
+    cookie: "meshflow_refresh=secret-cookie",
+    serviceToken: "mfst_service_secret",
+    password: "super-password",
+    secret: "plain-secret",
+    DATABASE_URL: "postgres://meshflow:meshflow@127.0.0.1:55432/meshflow",
+    data: { fullPayloadField: "full-storage-value" },
+    nested: {
+      databaseUrl: "postgresql://meshflow:meshflow@localhost:5432/meshflow",
+      text: "authorization: bearer eyJnested.token.value and mfst_nested"
+    }
+  };
+}
+
+function extractAction(log: unknown): string | undefined {
+  return isRecord(log) && typeof log.action === "string" ? log.action : undefined;
+}
+
+function extractEventType(log: unknown): string | undefined {
+  return isRecord(log) && typeof log.eventType === "string" ? log.eventType : undefined;
+}
+
+function extractCreatedAt(log: unknown): Date | undefined {
+  return isRecord(log) && log.createdAt instanceof Date ? log.createdAt : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 async function resetDatabase(): Promise<void> {

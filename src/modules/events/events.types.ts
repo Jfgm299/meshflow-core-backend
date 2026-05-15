@@ -10,5 +10,10 @@ export interface EventLogInput {
   eventType: EventType;
   appDefinitionId: string;
   userId: string;
-  payload: Record<string, unknown>;
+  payload?: Record<string, unknown>;
+}
+
+export interface StorageEventPayloadInput {
+  recordId: string;
+  collection: string;
 }
