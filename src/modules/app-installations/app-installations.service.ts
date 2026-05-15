@@ -14,6 +14,7 @@ import { DatabaseService } from "../../database/database.service";
 import { appDefinitions, appInstallations, appPermissions, appVersions } from "../../database/schema";
 import { ACTOR_TYPE, APP_INSTALLATION_STATUS, APP_VERSION_STATUS } from "../../database/schema/enums";
 import { AppManifestService } from "../app-manifest/app-manifest.service";
+import { buildLifecycleAuditMetadata } from "../audit/audit-log-builders";
 import { AuditService } from "../audit/audit.service";
 import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../audit/audit.types";
 import { ServiceTokensService } from "../service-tokens/service-tokens.service";
@@ -158,11 +159,11 @@ export class AppInstallationsService {
           throw new Error("Failed to reactivate app installation");
         }
 
-        await this.recordLifecycleAudit(tx, userId, AUDIT_ACTION.APP_INSTALL, updated.id, {
+        await this.recordLifecycleAudit(tx, userId, AUDIT_ACTION.APP_INSTALL, updated.id, buildLifecycleAuditMetadata({
           appId,
           version: version.version,
           reactivated: true
-        });
+        }));
 
         return updated;
       }
@@ -181,11 +182,11 @@ export class AppInstallationsService {
         throw new Error("Failed to create app installation");
       }
 
-      await this.recordLifecycleAudit(tx, userId, AUDIT_ACTION.APP_INSTALL, created.id, {
+      await this.recordLifecycleAudit(tx, userId, AUDIT_ACTION.APP_INSTALL, created.id, buildLifecycleAuditMetadata({
         appId,
         version: version.version,
         reactivated: false
-      });
+      }));
 
       return created;
     });
@@ -223,12 +224,12 @@ export class AppInstallationsService {
         throw new Error("Failed to update app installation");
       }
 
-      await this.recordLifecycleAudit(tx, userId, AUDIT_ACTION.APP_UPDATE, updated.id, {
+      await this.recordLifecycleAudit(tx, userId, AUDIT_ACTION.APP_UPDATE, updated.id, buildLifecycleAuditMetadata({
         appId,
         fromVersion: activeInstallation.version.version,
         toVersion: targetVersion.version,
         permissionDiff
-      });
+      }));
 
       return updated;
     });
@@ -273,14 +274,14 @@ export class AppInstallationsService {
         tx
       );
 
-      await this.recordLifecycleAudit(tx, userId, AUDIT_ACTION.APP_UNINSTALL, updated.id, {
+      await this.recordLifecycleAudit(tx, userId, AUDIT_ACTION.APP_UNINSTALL, updated.id, buildLifecycleAuditMetadata({
         appId,
         version: activeInstallation.version.version,
         dataPreserved: true,
         serviceTokensRevoked: serviceTokenRevocation.revoked,
         serviceTokensRevokedCount: serviceTokenRevocation.revokedCount,
         activeInstallationsRemaining: serviceTokenRevocation.activeInstallationsRemaining
-      });
+      }));
 
       return updated;
     });

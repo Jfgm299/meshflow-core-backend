@@ -11,6 +11,7 @@ import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
 import { appDefinitions, appInstallations, auditLogs } from "../src/database/schema";
 import { APP_INSTALLATION_STATUS } from "../src/database/schema/enums";
+import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../src/modules/audit/audit.types";
 import { AppRegistryService } from "../src/modules/app-registry/app-registry.service";
 import { CORE_APP_ID } from "../src/modules/core-apps/core-app.constants";
 
@@ -110,6 +111,21 @@ describeDatabase("App installation lifecycle (integration)", () => {
         expect(body.installation.version).toBe("1.0.0");
         expect(body.installation.status).toBe(APP_INSTALLATION_STATUS.INSTALLED);
       });
+
+    const logs = await databaseService.db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, AUDIT_ACTION.APP_INSTALL));
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      actorType: "user",
+      actorId: admin.user.id,
+      action: AUDIT_ACTION.APP_INSTALL,
+      targetType: AUDIT_TARGET_TYPE.APP_INSTALLATION,
+      metadata: { appId: "expenses", version: "1.0.0", reactivated: false }
+    });
+    expect(logs[0]?.targetId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(logs[0]?.createdAt).toBeInstanceOf(Date);
   });
 
   it("lists only current user's apps and reports update availability", async () => {
@@ -199,8 +215,22 @@ describeDatabase("App installation lifecycle (integration)", () => {
     const logs = await databaseService.db
       .select()
       .from(auditLogs)
-      .where(eq(auditLogs.action, "app.uninstall"));
+      .where(eq(auditLogs.action, AUDIT_ACTION.APP_UNINSTALL));
     expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      actorType: "user",
+      actorId: admin.user.id,
+      action: AUDIT_ACTION.APP_UNINSTALL,
+      targetType: AUDIT_TARGET_TYPE.APP_INSTALLATION,
+      targetId: installBody.installation.installationId,
+      metadata: {
+        appId: "expenses",
+        version: "1.0.0",
+        dataPreserved: true,
+        serviceTokensRevoked: false
+      }
+    });
+    expect(logs[0]?.createdAt).toBeInstanceOf(Date);
   });
 
   it("rejects uninstalling core apps and leaves the row installed", async () => {
@@ -271,8 +301,14 @@ describeDatabase("App installation lifecycle (integration)", () => {
     const logs = await databaseService.db
       .select()
       .from(auditLogs)
-      .where(eq(auditLogs.action, "app.update"));
+      .where(eq(auditLogs.action, AUDIT_ACTION.APP_UPDATE));
     expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      actorType: "user",
+      actorId: admin.user.id,
+      action: AUDIT_ACTION.APP_UPDATE,
+      targetType: AUDIT_TARGET_TYPE.APP_INSTALLATION
+    });
     expect(logs[0]?.metadata).toMatchObject({
       fromVersion: "1.0.0",
       toVersion: "1.1.0",

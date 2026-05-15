@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { DatabaseService } from "../../database/database.service";
 import { appDefinitions, appInstallations, appVersions } from "../../database/schema";
 import { ACTOR_TYPE, APP_INSTALLATION_STATUS, APP_VERSION_STATUS } from "../../database/schema/enums";
+import { buildGatewayAuditMetadata } from "../audit/audit-log-builders";
 import { AuditService } from "../audit/audit.service";
 import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../audit/audit.types";
 import { APP_GATEWAY_HEADER, APP_GATEWAY_METHOD } from "./app-gateway.types";
@@ -89,13 +90,13 @@ export class AppGatewayService {
         action: AUDIT_ACTION.GATEWAY_REQUEST,
         targetType: AUDIT_TARGET_TYPE.APP_INSTALLATION,
         targetId: context.installationId,
-        metadata: {
+        metadata: buildGatewayAuditMetadata({
           appId: context.appId,
           appVersion: context.appVersion,
           method,
           remoteStatus: response.status,
           requestId
-        }
+        })
       });
     }
 
