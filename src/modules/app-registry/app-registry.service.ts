@@ -7,7 +7,7 @@ import * as semver from "semver";
 import { eq } from "drizzle-orm";
 import { StructuredLogger } from "../../common/logging/structured-logger";
 import { DatabaseService } from "../../database/database.service";
-import { appCollections, appDefinitions, appPermissions, appVersions } from "../../database/schema";
+import { appCollections, appDefinitions, appJobDefinitions, appPermissions, appVersions } from "../../database/schema";
 import { APP_TYPE, APP_VERSION_STATUS } from "../../database/schema/enums";
 import { AppManifestService } from "../app-manifest/app-manifest.service";
 import { APP_REGISTRY_SCHEMA } from "./app-registry.schema";
@@ -147,6 +147,7 @@ export class AppRegistryService {
 
           await tx.delete(appPermissions).where(eq(appPermissions.appVersionId, version.id));
           await tx.delete(appCollections).where(eq(appCollections.appVersionId, version.id));
+          await tx.delete(appJobDefinitions).where(eq(appJobDefinitions.appVersionId, version.id));
 
           if (resolvedManifest.manifest.permissions.length > 0) {
             await tx.insert(appPermissions).values(
@@ -163,6 +164,23 @@ export class AppRegistryService {
                 appVersionId: version.id,
                 name: collection.name,
                 schemaJson: collection.schema
+              }))
+            );
+          }
+
+          const jobs = resolvedManifest.manifest.jobs ?? [];
+
+          if (jobs.length > 0) {
+            await tx.insert(appJobDefinitions).values(
+              jobs.map((job) => ({
+                appVersionId: version.id,
+                jobId: job.id,
+                name: job.name,
+                path: job.path,
+                method: job.method,
+                scheduleJson: job.schedule,
+                enabled: job.enabled,
+                timeoutMs: job.timeoutMs ?? null
               }))
             );
           }

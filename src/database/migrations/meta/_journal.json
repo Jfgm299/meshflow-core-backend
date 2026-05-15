@@ -15,6 +15,13 @@
       "when": 1778795363294,
       "tag": "0001_cool_mandarin",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1778857064263,
+      "tag": "0002_goofy_kylun",
+      "breakpoints": true
     }
   ]
 }
