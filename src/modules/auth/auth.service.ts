@@ -16,6 +16,10 @@ export interface LoginInput {
   ipAddress?: string | undefined;
 }
 
+export interface RegisterInput extends LoginInput {
+  displayName?: string | undefined;
+}
+
 export interface LoginResult {
   accessToken: string;
   refreshToken: string;
@@ -50,23 +54,22 @@ export class AuthService {
       throw new UnauthorizedException("Invalid credentials");
     }
 
-    const refreshToken = this.createRefreshToken();
-    const refreshTokenHash = this.hashRefreshToken(refreshToken);
-    const expiresAt = this.getRefreshExpiresAt();
+    return this.createLoginResult(user, input);
+  }
 
-    await this.databaseService.db.insert(userSessions).values({
-      userId: user.id,
-      refreshTokenHash,
-      userAgent: input.userAgent,
-      ipAddress: input.ipAddress,
-      expiresAt
+  async register(input: RegisterInput): Promise<LoginResult> {
+    const createdUser = await this.usersService.createUser({
+      email: input.email,
+      password: input.password,
+      displayName: input.displayName
     });
+    const user = await this.usersService.findById(createdUser.id);
 
-    return {
-      accessToken: await this.createAccessToken(user),
-      refreshToken,
-      user: this.toPublicProfile(user)
-    };
+    if (!user) {
+      throw new Error("Registered user could not be loaded");
+    }
+
+    return this.createLoginResult(user, input);
   }
 
   async refresh(refreshToken: string): Promise<RefreshResult> {
@@ -122,8 +125,8 @@ export class AuthService {
     };
 
     return this.jwtService.signAsync(payload, {
-      secret: this.configService.getOrThrow<string>("JWT_ACCESS_SECRET"),
-      expiresIn: this.configService.get<number>("JWT_ACCESS_TTL_SECONDS") ?? 900
+      secret: this.configService.getOrThrow<string>("jwtAccessSecret"),
+      expiresIn: this.configService.get<number>("jwtAccessTtlSeconds") ?? 900
     });
   }
 
@@ -131,12 +134,35 @@ export class AuthService {
     return randomBytes(48).toString("base64url");
   }
 
+  private async createLoginResult(
+    user: { id: string; email: string; displayName: string | null; preferredLanguage: string; roles: string[] },
+    input: { userAgent?: string | undefined; ipAddress?: string | undefined }
+  ): Promise<LoginResult> {
+    const refreshToken = this.createRefreshToken();
+    const refreshTokenHash = this.hashRefreshToken(refreshToken);
+    const expiresAt = this.getRefreshExpiresAt();
+
+    await this.databaseService.db.insert(userSessions).values({
+      userId: user.id,
+      refreshTokenHash,
+      userAgent: input.userAgent,
+      ipAddress: input.ipAddress,
+      expiresAt
+    });
+
+    return {
+      accessToken: await this.createAccessToken(user),
+      refreshToken,
+      user: this.toPublicProfile(user)
+    };
+  }
+
   private hashRefreshToken(refreshToken: string): string {
     return createHash("sha256").update(refreshToken).digest("hex");
   }
 
   private getRefreshExpiresAt(): Date {
-    const days = this.configService.get<number>("REFRESH_SESSION_TTL_DAYS") ?? 30;
+    const days = this.configService.get<number>("refreshSessionTtlDays") ?? 30;
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + days);
     return expiresAt;

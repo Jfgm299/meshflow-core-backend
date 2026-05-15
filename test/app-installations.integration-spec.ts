@@ -316,6 +316,62 @@ describeDatabase("App installation lifecycle (integration)", () => {
     });
   });
 
+  it("reinstalls an active app by revalidating package, healthcheck, and lifecycle audit", async () => {
+    app = await createTestApp("valid-registry.json");
+    databaseService = createDatabaseService();
+    await databaseService.onModuleInit();
+    const admin = await loginAsAdmin(app);
+    await syncConfiguredRegistry(app, admin.accessToken);
+
+    const installResponse = await request(app.getHttpServer())
+      .post("/my/apps/expenses/install")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .expect(201);
+    const installBody = installResponse.body as LifecycleResponseBody;
+
+    await request(app.getHttpServer())
+      .post("/my/apps/expenses/reinstall")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .expect(201)
+      .expect((response) => {
+        const body = response.body as LifecycleResponseBody;
+        expect(body.installation.installationId).toBe(installBody.installation.installationId);
+        expect(body.installation.appId).toBe("expenses");
+        expect(body.installation.version).toBe("1.0.0");
+        expect(body.installation.status).toBe(APP_INSTALLATION_STATUS.INSTALLED);
+      });
+
+    const logs = await databaseService.db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, AUDIT_ACTION.APP_REINSTALL));
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      actorType: "user",
+      actorId: admin.user.id,
+      action: AUDIT_ACTION.APP_REINSTALL,
+      targetType: AUDIT_TARGET_TYPE.APP_INSTALLATION,
+      targetId: installBody.installation.installationId,
+      metadata: {
+        appId: "expenses",
+        fromVersion: "1.0.0",
+        toVersion: "1.0.0",
+        dataPreserved: true
+      }
+    });
+  });
+
+  it("rejects reinstalling apps that are not actively installed", async () => {
+    app = await createTestApp("valid-registry.json");
+    const admin = await loginAsAdmin(app);
+    await syncConfiguredRegistry(app, admin.accessToken);
+
+    await request(app.getHttpServer())
+      .post("/my/apps/expenses/reinstall")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .expect(404);
+  });
+
   it("returns conflict when no update is available", async () => {
     app = await createTestApp("valid-registry.json");
     const admin = await loginAsAdmin(app);
@@ -353,6 +409,7 @@ describeDatabase("App installation lifecycle (integration)", () => {
     await request(app.getHttpServer()).get("/my/apps").expect(401);
     await request(app.getHttpServer()).post("/my/apps/expenses/install").expect(401);
     await request(app.getHttpServer()).post("/my/apps/expenses/update").expect(401);
+    await request(app.getHttpServer()).post("/my/apps/expenses/reinstall").expect(401);
     await request(app.getHttpServer()).delete("/my/apps/expenses").expect(401);
   });
 });

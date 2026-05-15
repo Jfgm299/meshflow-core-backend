@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { ForbiddenException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { and, eq } from "drizzle-orm";
+import { ERROR_CODE, type MeshFlowErrorResponse } from "../../common/errors/error-codes";
+import { StructuredLogger } from "../../common/logging/structured-logger";
 import { DatabaseService } from "../../database/database.service";
 import { appDefinitions, appInstallations, appVersions } from "../../database/schema";
 import { ACTOR_TYPE, APP_INSTALLATION_STATUS, APP_VERSION_STATUS } from "../../database/schema/enums";
@@ -68,6 +70,8 @@ interface GatewayRequestBody {
 
 @Injectable()
 export class AppGatewayService {
+  private readonly logger = new StructuredLogger(AppGatewayService.name);
+
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly auditService: AuditService
@@ -299,10 +303,22 @@ export class AppGatewayService {
       const rawBody = Buffer.from(await response.arrayBuffer());
 
       if (response.status >= 500) {
+        this.logger.warn({
+          event: "gateway.remote.failed",
+          message: "Remote app returned an error",
+          requestId: init.headers.get(APP_GATEWAY_HEADER.REQUEST_ID) ?? undefined,
+          statusCode: response.status,
+          appId: init.headers.get(APP_GATEWAY_HEADER.APP_ID) ?? undefined,
+          errorCode: ERROR_CODE.REMOTE_APP_UNAVAILABLE
+        });
         return {
           status: response.status,
           headers: { "content-type": "application/json" },
-          body: Buffer.from(JSON.stringify({ statusCode: response.status, message: "Remote app returned an error" }))
+          body: this.buildGatewayErrorBody(
+            ERROR_CODE.REMOTE_APP_UNAVAILABLE,
+            "Remote app returned an error",
+            init.headers.get(APP_GATEWAY_HEADER.REQUEST_ID) ?? undefined
+          )
         };
       }
 
@@ -312,10 +328,22 @@ export class AppGatewayService {
         body: this.sanitizeResponseBody(rawBody, contentType)
       };
     } catch {
+      this.logger.warn({
+        event: "gateway.remote.unavailable",
+        message: "Remote app is unavailable",
+        requestId: init.headers.get(APP_GATEWAY_HEADER.REQUEST_ID) ?? undefined,
+        statusCode: 503,
+        appId: init.headers.get(APP_GATEWAY_HEADER.APP_ID) ?? undefined,
+        errorCode: ERROR_CODE.REMOTE_APP_UNAVAILABLE
+      });
       return {
         status: 503,
         headers: { "content-type": "application/json" },
-        body: Buffer.from(JSON.stringify({ statusCode: 503, message: "Remote app is unavailable" }))
+        body: this.buildGatewayErrorBody(
+          ERROR_CODE.REMOTE_APP_UNAVAILABLE,
+          "Remote app is unavailable",
+          init.headers.get(APP_GATEWAY_HEADER.REQUEST_ID) ?? undefined
+        )
       };
     } finally {
       clearTimeout(timeout);
@@ -335,6 +363,18 @@ export class AppGatewayService {
     });
 
     return safeHeaders;
+  }
+
+  private buildGatewayErrorBody(code: MeshFlowErrorResponse["error"]["code"], message: string, requestId: string | undefined): Buffer {
+    const body: MeshFlowErrorResponse = {
+      error: {
+        code,
+        message,
+        ...(requestId === undefined ? {} : { requestId })
+      }
+    };
+
+    return Buffer.from(JSON.stringify(body));
   }
 
   private isSensitiveResponseHeader(headerName: string): boolean {

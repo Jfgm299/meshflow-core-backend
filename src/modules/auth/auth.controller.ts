@@ -1,16 +1,21 @@
 import { BadRequestException, Body, Controller, Get, Post, Req, Res, UseGuards } from "@nestjs/common";
-import { ApiBearerAuth, ApiOkResponse, ApiTags } from "@nestjs/swagger";
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiBody,
+  ApiConflictResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiUnauthorizedResponse,
+  ApiTags
+} from "@nestjs/swagger";
 import type { Request, Response } from "express";
 import { AUTH_COOKIE } from "./auth.constants";
+import { LoginRequestDto, RegisterRequestDto } from "./auth.dto";
 import { AuthService, type LoginResult, type RefreshResult } from "./auth.service";
 import type { AuthenticatedUser } from "./auth.types";
 import { CurrentUser } from "./current-user.decorator";
 import { JwtAuthGuard } from "./jwt-auth.guard";
-
-interface LoginRequestBody {
-  email?: string;
-  password?: string;
-}
 
 interface AuthResponse {
   accessToken: string;
@@ -23,16 +28,20 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post("login")
-  @ApiOkResponse({ description: "User logged in" })
+  @ApiOperation({
+    summary: "Sign in with email and password",
+    description:
+      "Authenticates a MeshFlow user, returns a short-lived access token, and sets an HTTP-only refresh cookie scoped to /auth. Use the access token as a bearer token for user-facing endpoints."
+  })
+  @ApiBody({ type: LoginRequestDto })
+  @ApiOkResponse({ description: "Credentials were valid; response includes an access token and public user profile." })
+  @ApiBadRequestResponse({ description: "The request body is malformed or contains unknown/invalid fields." })
+  @ApiUnauthorizedResponse({ description: "The email/password combination is invalid." })
   async login(
-    @Body() body: LoginRequestBody,
+    @Body() body: LoginRequestDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response
   ): Promise<AuthResponse> {
-    if (!body.email || !body.password) {
-      throw new BadRequestException("email and password are required");
-    }
-
     const result = await this.authService.login({
       email: body.email,
       password: body.password,
@@ -48,15 +57,58 @@ export class AuthController {
     };
   }
 
+  @Post("register")
+  @ApiOperation({
+    summary: "Register a public user account",
+    description:
+      "Creates a self-service user account, signs the user in immediately, returns an access token, and sets the refresh cookie. This is the public registration flow; admin-created users use POST /users instead."
+  })
+  @ApiBody({ type: RegisterRequestDto })
+  @ApiOkResponse({ description: "The account was created and authenticated; response includes tokens/profile data." })
+  @ApiBadRequestResponse({ description: "The registration payload failed validation." })
+  @ApiConflictResponse({ description: "An account already exists for the provided email address." })
+  async register(
+    @Body() body: RegisterRequestDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response
+  ): Promise<AuthResponse> {
+    const result = await this.authService.register({
+      email: body.email,
+      password: body.password,
+      displayName: body.displayName,
+      userAgent: request.headers["user-agent"],
+      ipAddress: request.ip
+    });
+
+    this.setRefreshCookie(response, result.refreshToken);
+
+    return {
+      accessToken: result.accessToken,
+      user: result.user
+    };
+  }
+
   @Post("refresh")
-  @ApiOkResponse({ description: "Access token refreshed" })
+  @ApiOperation({
+    summary: "Refresh an access token",
+    description:
+      "Uses the HTTP-only refresh cookie issued by login/register to mint a new access token. Clients do not send the refresh token in the JSON body."
+  })
+  @ApiOkResponse({ description: "Refresh cookie was valid; response includes a fresh access token." })
+  @ApiBadRequestResponse({ description: "The refresh cookie is missing from the request." })
+  @ApiUnauthorizedResponse({ description: "The refresh token is invalid, expired, or has been revoked." })
   async refresh(@Req() request: Request): Promise<RefreshResult> {
     const refreshToken = this.getRefreshCookie(request);
     return this.authService.refresh(refreshToken);
   }
 
   @Post("logout")
-  @ApiOkResponse({ description: "User logged out" })
+  @ApiOperation({
+    summary: "Log out the current browser session",
+    description:
+      "Revokes the refresh token when present and clears the MeshFlow refresh cookie. The operation is idempotent so callers can safely retry logout."
+  })
+  @ApiOkResponse({ description: "The refresh token was revoked when present and the cookie was cleared." })
   async logout(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response
@@ -69,7 +121,13 @@ export class AuthController {
   @Get("me")
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
-  @ApiOkResponse({ description: "Current user" })
+  @ApiOperation({
+    summary: "Get the authenticated user's profile",
+    description:
+      "Returns the public profile for the bearer token subject. Use this endpoint to bootstrap the frontend session after login or refresh."
+  })
+  @ApiOkResponse({ description: "Current user's public profile." })
+  @ApiUnauthorizedResponse({ description: "A valid bearer access token is required." })
   async me(@CurrentUser() user: AuthenticatedUser): Promise<LoginResult["user"]> {
     return this.authService.getMe(user.id);
   }

@@ -1,5 +1,18 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
-import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiBody,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiUnauthorizedResponse,
+  ApiTags
+} from "@nestjs/swagger";
 import {
   CurrentServiceApp,
   RequireAppScopes,
@@ -8,7 +21,8 @@ import {
 import { ServiceTokenGuard } from "../service-tokens/service-token.guard";
 import type { ServiceAppContext } from "../service-tokens/service-token.types";
 import { AppStorageService } from "./app-storage.service";
-import type { AppStoragePagination, AppStorageRecordView, AppStorageRequestContext, AppStorageWriteBody } from "./app-storage.types";
+import { AppStorageWriteDto, StorageListQueryDto } from "./app-storage.dto";
+import type { AppStoragePagination, AppStorageRecordView, AppStorageRequestContext } from "./app-storage.types";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -21,11 +35,6 @@ interface StorageRouteParams {
   recordId?: string;
 }
 
-interface StorageListQuery {
-  limit?: string;
-  offset?: string;
-}
-
 @ApiTags("internal-storage")
 @ApiBearerAuth()
 @UseGuards(ServiceTokenGuard)
@@ -36,10 +45,22 @@ export class AppStorageController {
 
   @Post()
   @RequireAppScopes("storage:write")
-  @ApiCreatedResponse({ description: "Storage record created" })
+  @ApiOperation({
+    summary: "Create an app storage record",
+    description:
+      "Internal app-to-core endpoint authenticated with a service token. Creates a JSON record scoped by appId, userId, and collection after verifying the calling app has an active installation, storage:write scope, and a payload accepted by the collection schema."
+  })
+  @ApiParam({ name: "appId", description: "App identifier that owns the collection." })
+  @ApiParam({ name: "userId", description: "User whose app-scoped storage is being accessed." })
+  @ApiParam({ name: "collection", description: "Logical collection name within the app/user storage namespace." })
+  @ApiBody({ type: AppStorageWriteDto })
+  @ApiCreatedResponse({ description: "Storage record was created in the app/user/collection namespace." })
+  @ApiBadRequestResponse({ description: "The body failed validation or did not match the collection schema." })
+  @ApiUnauthorizedResponse({ description: "A valid app service bearer token is required." })
+  @ApiForbiddenResponse({ description: "The service token lacks storage:write scope or the active installation requirement failed." })
   async create(
     @Param() params: StorageRouteParams,
-    @Body() body: AppStorageWriteBody,
+    @Body() body: AppStorageWriteDto,
     @CurrentServiceApp() serviceApp: ServiceAppContext
   ): Promise<AppStorageRecordView> {
     return this.appStorageService.createRecord(this.toContext(params, serviceApp), this.getRequiredData(body));
@@ -47,10 +68,23 @@ export class AppStorageController {
 
   @Get()
   @RequireAppScopes("storage:read")
-  @ApiOkResponse({ description: "Storage records" })
+  @ApiOperation({
+    summary: "List app storage records",
+    description:
+      "Internal app-to-core read endpoint authenticated with a service token. Lists non-deleted records for one app/user/collection namespace, bounded by limit/offset pagination."
+  })
+  @ApiParam({ name: "appId", description: "App identifier that owns the collection." })
+  @ApiParam({ name: "userId", description: "User whose app-scoped storage is being listed." })
+  @ApiParam({ name: "collection", description: "Logical collection name within the app/user storage namespace." })
+  @ApiQuery({ name: "limit", required: false, description: "Maximum records to return; defaults to 20 and is capped at 100." })
+  @ApiQuery({ name: "offset", required: false, description: "Zero-based offset for pagination; defaults to 0." })
+  @ApiOkResponse({ description: "Non-deleted storage records in the requested namespace." })
+  @ApiBadRequestResponse({ description: "Pagination query values are invalid." })
+  @ApiUnauthorizedResponse({ description: "A valid app service bearer token is required." })
+  @ApiForbiddenResponse({ description: "The service token lacks storage:read scope or the active installation requirement failed." })
   async list(
     @Param() params: StorageRouteParams,
-    @Query() query: StorageListQuery,
+    @Query() query: StorageListQueryDto,
     @CurrentServiceApp() serviceApp: ServiceAppContext
   ): Promise<AppStorageRecordView[]> {
     return this.appStorageService.listRecords(this.toContext(params, serviceApp), this.parsePagination(query));
@@ -58,7 +92,19 @@ export class AppStorageController {
 
   @Get(":recordId")
   @RequireAppScopes("storage:read")
-  @ApiOkResponse({ description: "Storage record" })
+  @ApiOperation({
+    summary: "Get an app storage record",
+    description:
+      "Internal app-to-core read endpoint for a single non-deleted record in the app/user/collection namespace. Records outside the caller's app scope are not visible."
+  })
+  @ApiParam({ name: "appId", description: "App identifier that owns the collection." })
+  @ApiParam({ name: "userId", description: "User whose app-scoped storage is being read." })
+  @ApiParam({ name: "collection", description: "Logical collection name within the app/user storage namespace." })
+  @ApiParam({ name: "recordId", description: "Storage record identifier." })
+  @ApiOkResponse({ description: "The requested non-deleted storage record." })
+  @ApiUnauthorizedResponse({ description: "A valid app service bearer token is required." })
+  @ApiForbiddenResponse({ description: "The service token lacks storage:read scope or the active installation requirement failed." })
+  @ApiNotFoundResponse({ description: "No non-deleted record exists in this namespace for recordId." })
   async get(
     @Param() params: StorageRouteParams,
     @CurrentServiceApp() serviceApp: ServiceAppContext
@@ -72,10 +118,24 @@ export class AppStorageController {
 
   @Patch(":recordId")
   @RequireAppScopes("storage:write")
-  @ApiOkResponse({ description: "Storage record updated" })
+  @ApiOperation({
+    summary: "Update an app storage record",
+    description:
+      "Internal app-to-core write endpoint that replaces the JSON payload for one non-deleted record after service-token scope checks and collection schema validation. Namespace boundaries are appId, userId, and collection."
+  })
+  @ApiParam({ name: "appId", description: "App identifier that owns the collection." })
+  @ApiParam({ name: "userId", description: "User whose app-scoped storage is being updated." })
+  @ApiParam({ name: "collection", description: "Logical collection name within the app/user storage namespace." })
+  @ApiParam({ name: "recordId", description: "Storage record identifier." })
+  @ApiBody({ type: AppStorageWriteDto })
+  @ApiOkResponse({ description: "The storage record was updated and returned." })
+  @ApiBadRequestResponse({ description: "The body failed validation or did not match the collection schema." })
+  @ApiUnauthorizedResponse({ description: "A valid app service bearer token is required." })
+  @ApiForbiddenResponse({ description: "The service token lacks storage:write scope or the active installation requirement failed." })
+  @ApiNotFoundResponse({ description: "No non-deleted record exists in this namespace for recordId." })
   async update(
     @Param() params: StorageRouteParams,
-    @Body() body: AppStorageWriteBody,
+    @Body() body: AppStorageWriteDto,
     @CurrentServiceApp() serviceApp: ServiceAppContext
   ): Promise<AppStorageRecordView> {
     if (!params.recordId) {
@@ -87,7 +147,19 @@ export class AppStorageController {
 
   @Delete(":recordId")
   @RequireAppScopes("storage:write")
-  @ApiOkResponse({ description: "Storage record soft-deleted" })
+  @ApiOperation({
+    summary: "Soft-delete an app storage record",
+    description:
+      "Internal app-to-core write endpoint that marks a record as deleted instead of physically removing it. Soft-deleted records are excluded from list/get results for the app/user/collection namespace."
+  })
+  @ApiParam({ name: "appId", description: "App identifier that owns the collection." })
+  @ApiParam({ name: "userId", description: "User whose app-scoped storage is being updated." })
+  @ApiParam({ name: "collection", description: "Logical collection name within the app/user storage namespace." })
+  @ApiParam({ name: "recordId", description: "Storage record identifier to soft-delete." })
+  @ApiOkResponse({ description: "The storage record was soft-deleted and returned." })
+  @ApiUnauthorizedResponse({ description: "A valid app service bearer token is required." })
+  @ApiForbiddenResponse({ description: "The service token lacks storage:write scope or the active installation requirement failed." })
+  @ApiNotFoundResponse({ description: "No non-deleted record exists in this namespace for recordId." })
   async delete(
     @Param() params: StorageRouteParams,
     @CurrentServiceApp() serviceApp: ServiceAppContext
@@ -112,15 +184,11 @@ export class AppStorageController {
     };
   }
 
-  private getRequiredData(body: AppStorageWriteBody): unknown {
-    if (typeof body !== "object" || body === null || !("data" in body)) {
-      throw new BadRequestException("data is required");
-    }
-
+  private getRequiredData(body: AppStorageWriteDto): unknown {
     return body.data;
   }
 
-  private parsePagination(query: StorageListQuery): AppStoragePagination {
+  private parsePagination(query: StorageListQueryDto): AppStoragePagination {
     return {
       limit: this.parseIntegerQueryParam("limit", query.limit, DEFAULT_LIMIT, MAX_LIMIT),
       offset: this.parseIntegerQueryParam("offset", query.offset, DEFAULT_OFFSET)

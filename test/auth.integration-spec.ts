@@ -1,14 +1,12 @@
 import type { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { Test } from "@nestjs/testing";
-import * as cookieParser from "cookie-parser";
 import { sql } from "drizzle-orm";
 import * as request from "supertest";
-import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
 import { appDefinitions, appInstallations, userSessions } from "../src/database/schema";
 import { AUTH_COOKIE } from "../src/modules/auth/auth.constants";
 import { CORE_APP_ID } from "../src/modules/core-apps/core-app.constants";
+import { createTestApp } from "./create-test-app";
 
 const RUN_DATABASE_INTEGRATION_TESTS = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
 
@@ -30,13 +28,7 @@ describeDatabase("Auth flow (integration)", () => {
   beforeAll(async () => {
     await resetDatabase();
 
-    const moduleRef = await Test.createTestingModule({
-      imports: [AppModule]
-    }).compile();
-
-    app = moduleRef.createNestApplication();
-    app.use(cookieParser());
-    await app.init();
+    app = await createTestApp();
 
     databaseService = createDatabaseService();
     await databaseService.onModuleInit();
@@ -131,7 +123,28 @@ describeDatabase("Auth flow (integration)", () => {
         email: "forbidden-user@meshflow.local",
         password: "forbidden-password"
       })
-      .expect(403);
+      .expect(403)
+      .expect((response) => {
+        expect(response.body).toMatchObject({ error: { code: "FORBIDDEN" } });
+      });
+
+    await request(app.getHttpServer())
+      .post("/users")
+      .set("Authorization", `Bearer ${loginBody.accessToken}`)
+      .send({ email: "invalid-user@meshflow.local", password: "created-user-password", role: "admin" })
+      .expect(400)
+      .expect((response) => {
+        expect(response.body).toMatchObject({ error: { code: "VALIDATION_FAILED" } });
+      });
+
+    await request(app.getHttpServer())
+      .patch("/settings/me")
+      .set("Authorization", `Bearer ${loginBody.accessToken}`)
+      .send({ preferredLanguage: "", unexpected: true })
+      .expect(400)
+      .expect((response) => {
+        expect(response.body).toMatchObject({ error: { code: "VALIDATION_FAILED" } });
+      });
 
     const refreshResponse = await request(app.getHttpServer())
       .post("/auth/refresh")
@@ -146,12 +159,78 @@ describeDatabase("Auth flow (integration)", () => {
     await request(app.getHttpServer()).post("/auth/refresh").set("Cookie", refreshCookie).expect(401);
   });
 
+  it("registers a public non-admin user with core apps and session credentials", async () => {
+    const registerResponse = await request(app.getHttpServer())
+      .post("/auth/register")
+      .send({
+        email: "registered-user@meshflow.local",
+        password: "registered-user-password",
+        displayName: "Registered User"
+      })
+      .expect(201);
+
+    const registerBody = registerResponse.body as AuthResponseBody;
+    const refreshCookie = extractRefreshCookie(registerResponse.headers["set-cookie"]);
+
+    expect(registerBody.accessToken).toEqual(expect.any(String));
+    expect(registerBody.user.email).toBe("registered-user@meshflow.local");
+    expect(registerBody.user.roles).toEqual(["user"]);
+    expect(registerBody.user.roles).not.toContain("admin");
+    expect(refreshCookie).toContain("HttpOnly");
+
+    await request(app.getHttpServer())
+      .get("/auth/me")
+      .set("Authorization", `Bearer ${registerBody.accessToken}`)
+      .expect(200)
+      .expect((response) => {
+        const body = response.body as AuthResponseBody["user"];
+        expect(body.email).toBe("registered-user@meshflow.local");
+        expect(body.roles).toEqual(["user"]);
+      });
+
+    await expectInstalledCoreApps(databaseService, registerBody.user.id);
+
+    await request(app.getHttpServer())
+      .post("/auth/register")
+      .send({
+        email: "registered-user@meshflow.local",
+        password: "another-password"
+      })
+      .expect(409)
+      .expect((response) => {
+        expect(response.body).toMatchObject({ error: { code: "CONFLICT" } });
+      });
+
+    await request(app.getHttpServer())
+      .post("/auth/register")
+      .send({
+        email: "wannabe-admin@meshflow.local",
+        password: "registered-user-password",
+        role: "admin"
+      })
+      .expect(400)
+      .expect((response) => {
+        expect(response.body).toMatchObject({ error: { code: "VALIDATION_FAILED" } });
+      });
+  });
+
   it("rejects protected endpoints without authentication", async () => {
-    await request(app.getHttpServer()).get("/auth/me").expect(401);
-    await request(app.getHttpServer()).post("/users").send({}).expect(401);
-    await request(app.getHttpServer()).get("/settings/me").expect(401);
+    await expectMeshFlowError(request(app.getHttpServer()).get("/auth/me"), 401, "UNAUTHENTICATED");
+    await expectMeshFlowError(request(app.getHttpServer()).post("/users").send({}), 401, "UNAUTHENTICATED");
+    await expectMeshFlowError(request(app.getHttpServer()).get("/settings/me"), 401, "UNAUTHENTICATED");
   });
 });
+
+async function expectMeshFlowError(
+  requestPromise: request.Test,
+  statusCode: number,
+  code: string
+): Promise<void> {
+  await requestPromise.expect(statusCode).expect((response) => {
+    expect(response.body).toMatchObject({ error: { code, requestId: expect.any(String) } });
+    expect(JSON.stringify(response.body)).not.toContain("stack");
+  });
+}
 
 async function expectInstalledCoreApps(
   databaseService: DatabaseService,
