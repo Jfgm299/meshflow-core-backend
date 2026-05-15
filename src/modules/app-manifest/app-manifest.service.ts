@@ -11,7 +11,7 @@ const CURRENT_CORE_VERSION = "1.0.0";
 @Injectable()
 export class AppManifestService {
   private readonly ajv = new Ajv({ allErrors: true });
-  private readonly validateManifest = this.ajv.compile(APP_MANIFEST_SCHEMA);
+  private readonly validateManifest = this.ajv.compile<AppManifest>(APP_MANIFEST_SCHEMA);
 
   validate(input: unknown): AppManifest {
     if (!this.validateManifest(input)) {

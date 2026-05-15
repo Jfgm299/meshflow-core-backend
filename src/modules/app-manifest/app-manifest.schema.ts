@@ -1,7 +1,9 @@
-import type { JSONSchemaType } from "ajv";
-import type { AppManifest } from "./app-manifest.types";
+import {
+  APP_MANIFEST_JOB_METHOD,
+  APP_MANIFEST_JOB_SCHEDULE_TYPE
+} from "./app-manifest.types";
 
-export const APP_MANIFEST_SCHEMA: JSONSchemaType<AppManifest> = {
+export const APP_MANIFEST_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: [
@@ -75,6 +77,32 @@ export const APP_MANIFEST_SCHEMA: JSONSchemaType<AppManifest> = {
       properties: {
         manifest: { type: "string", minLength: 1 }
       }
+    },
+    jobs: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "name", "path", "method", "schedule", "enabled"],
+        properties: {
+          id: { type: "string", pattern: "^[a-z][a-z0-9-]{2,62}$" },
+          name: { type: "string", minLength: 1 },
+          path: { type: "string", pattern: "^/.*" },
+          method: { type: "string", const: APP_MANIFEST_JOB_METHOD.POST },
+          schedule: {
+            type: "object",
+            additionalProperties: false,
+            required: ["type", "time", "timezone"],
+            properties: {
+              type: { type: "string", const: APP_MANIFEST_JOB_SCHEDULE_TYPE.DAILY },
+              time: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" },
+              timezone: { type: "string", minLength: 1 }
+            }
+          },
+          enabled: { type: "boolean" },
+          timeoutMs: { type: "integer", minimum: 100, maximum: 30000 }
+        }
+      }
     }
   }
-};
+} as const;
