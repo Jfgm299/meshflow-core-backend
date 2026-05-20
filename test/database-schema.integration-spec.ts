@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ConfigService } from "@nestjs/config";
 import { sql } from "drizzle-orm";
 import { DatabaseService } from "../src/database/database.service";
-import { appJobDefinitions, appRecords, roles, userRoles, users } from "../src/database/schema";
+import { appJobDefinitions, appJobRuns, appRecords, roles, userRoles, users } from "../src/database/schema";
 
 const RUN_DATABASE_INTEGRATION_TESTS = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
 
@@ -22,6 +22,7 @@ describeDatabase("Database schema (integration)", () => {
 
   afterAll(async () => {
     await service.db.delete(appRecords);
+    await service.db.delete(appJobRuns);
     await service.db.delete(appJobDefinitions);
     await service.db.delete(userRoles);
     await service.db.delete(roles);
@@ -45,6 +46,7 @@ describeDatabase("Database schema (integration)", () => {
         "app_definitions",
         "app_installations",
         "app_job_definitions",
+        "app_job_runs",
         "app_permissions",
         "app_records",
         "app_settings",

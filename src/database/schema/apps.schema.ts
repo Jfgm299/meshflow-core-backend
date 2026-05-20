@@ -1,6 +1,6 @@
 import { relations } from "drizzle-orm";
 import { boolean, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import { APP_INSTALLATION_STATUS, APP_TYPE, APP_VERSION_STATUS, SERVICE_TOKEN_STATUS } from "./enums";
+import { APP_INSTALLATION_STATUS, APP_JOB_RUN_STATUS, APP_TYPE, APP_VERSION_STATUS, SERVICE_TOKEN_STATUS } from "./enums";
 import { users } from "./users.schema";
 
 export const appDefinitions = pgTable(
@@ -136,6 +136,40 @@ export const appJobDefinitions = pgTable(
   })
 );
 
+export const appJobRuns = pgTable(
+  "app_job_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    appJobDefinitionId: uuid("app_job_definition_id")
+      .notNull()
+      .references(() => appJobDefinitions.id, { onDelete: "cascade" }),
+    appInstallationId: uuid("app_installation_id")
+      .notNull()
+      .references(() => appInstallations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    runKey: text("run_key").notNull(),
+    scheduledFor: timestamp("scheduled_for", { withTimezone: true }),
+    status: text("status").notNull().default(APP_JOB_RUN_STATUS.PENDING),
+    requestId: text("request_id"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    remoteStatus: integer("remote_status"),
+    resultJson: jsonb("result_json"),
+    errorJson: jsonb("error_json"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => ({
+    appJobRunUnique: uniqueIndex("app_job_runs_definition_installation_run_key_unique_idx").on(
+      table.appJobDefinitionId,
+      table.appInstallationId,
+      table.runKey
+    )
+  })
+);
+
 export const appSettings = pgTable(
   "app_settings",
   {
@@ -195,14 +229,30 @@ export const appVersionsRelations = relations(appVersions, ({ one, many }) => ({
   installations: many(appInstallations)
 }));
 
-export const appJobDefinitionsRelations = relations(appJobDefinitions, ({ one }) => ({
+export const appJobDefinitionsRelations = relations(appJobDefinitions, ({ one, many }) => ({
   appVersion: one(appVersions, {
     fields: [appJobDefinitions.appVersionId],
     references: [appVersions.id]
+  }),
+  runs: many(appJobRuns)
+}));
+
+export const appJobRunsRelations = relations(appJobRuns, ({ one }) => ({
+  jobDefinition: one(appJobDefinitions, {
+    fields: [appJobRuns.appJobDefinitionId],
+    references: [appJobDefinitions.id]
+  }),
+  installation: one(appInstallations, {
+    fields: [appJobRuns.appInstallationId],
+    references: [appInstallations.id]
+  }),
+  user: one(users, {
+    fields: [appJobRuns.userId],
+    references: [users.id]
   })
 }));
 
-export const appInstallationsRelations = relations(appInstallations, ({ one }) => ({
+export const appInstallationsRelations = relations(appInstallations, ({ one, many }) => ({
   user: one(users, {
     fields: [appInstallations.userId],
     references: [users.id]
@@ -214,5 +264,6 @@ export const appInstallationsRelations = relations(appInstallations, ({ one }) =
   appVersion: one(appVersions, {
     fields: [appInstallations.appVersionId],
     references: [appVersions.id]
-  })
+  }),
+  jobRuns: many(appJobRuns)
 }));
