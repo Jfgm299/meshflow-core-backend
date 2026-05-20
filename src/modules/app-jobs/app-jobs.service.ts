@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { ACTOR_TYPE, APP_JOB_RUN_STATUS } from "../../database/schema/enums";
 import { APP_GATEWAY_HEADER, APP_GATEWAY_METHOD } from "../app-gateway/app-gateway.types";
 import { buildAppJobRunAuditMetadata } from "../audit/audit-log-builders";
@@ -8,17 +8,38 @@ import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../audit/audit.types";
 import { sanitizeJobRunErrorMetadata, sanitizeJobRunResultMetadata } from "./app-job-run-sanitizer";
 import { AppJobsRepository } from "./app-jobs.repository";
 import type {
+  AppJobDueExecutionContext,
   AppJobExecutionContext,
   AppJobRun,
   CompleteAppJobRunInput,
   CreateAppJobRunInput,
   FailAppJobRunInput,
-  ManualAppJobRunInput
+  ManualAppJobRunInput,
+  RunDueJobsResult
 } from "./app-jobs.types";
 
 const DEFAULT_JOB_TIMEOUT_MS = 30_000;
 const MIN_JOB_TIMEOUT_MS = 100;
 const MAX_JOB_TIMEOUT_MS = 120_000;
+
+const APP_JOB_SCHEDULE_TYPE = {
+  DAILY: "daily"
+} as const;
+
+const APP_JOB_SCHEDULE_TIMEZONE = {
+  UTC: "UTC"
+} as const;
+
+interface AppJobDailySchedule {
+  type: (typeof APP_JOB_SCHEDULE_TYPE)[keyof typeof APP_JOB_SCHEDULE_TYPE];
+  time: string;
+  timezone: string;
+}
+
+interface DueJobWindow {
+  runKey: string;
+  scheduledFor: Date;
+}
 
 interface RemoteJobCallResult {
   remoteStatus: number;
@@ -49,38 +70,94 @@ export class AppJobsService {
 
     const requestId = randomUUID();
     const runKey = input.runKey ?? this.createManualRunKey(context, requestId);
-    const run = await this.createRun({
-      appJobDefinitionId: context.appJobDefinitionId,
-      appInstallationId: context.appInstallationId,
-      userId: context.userId,
+    return this.executeResolvedContext({
+      context,
       runKey,
-      requestId
+      requestId,
+      auditActorId: input.requestedByUserId
+    });
+  }
+
+  async runDueJobs(now: Date): Promise<RunDueJobsResult> {
+    const candidates = await this.repository.findEnabledDailyJobContextsForActiveInstallations();
+    const result: RunDueJobsResult = {
+      considered: candidates.length,
+      executed: 0,
+      skipped: 0,
+      failed: 0
+    };
+
+    for (const context of candidates) {
+      const window = this.resolveDueJobWindow(context, now);
+      if (!window) {
+        result.skipped += 1;
+        continue;
+      }
+
+      try {
+        const run = await this.executeResolvedContext({
+          context,
+          runKey: window.runKey,
+          requestId: randomUUID(),
+          scheduledFor: window.scheduledFor
+        });
+        result.executed += 1;
+        if (run.status === APP_JOB_RUN_STATUS.FAILED) {
+          result.failed += 1;
+        }
+      } catch (error) {
+        result.skipped += 1;
+        if (!(error instanceof ConflictException)) {
+          result.failed += 1;
+        }
+      }
+    }
+
+    return result;
+  }
+
+  private async executeResolvedContext(input: {
+    context: AppJobExecutionContext;
+    runKey: string;
+    requestId: string;
+    scheduledFor?: Date | null;
+    auditActorId?: string;
+  }): Promise<AppJobRun> {
+    this.assertExecutableContext(input.context);
+
+    const run = await this.createRun({
+      appJobDefinitionId: input.context.appJobDefinitionId,
+      appInstallationId: input.context.appInstallationId,
+      userId: input.context.userId,
+      runKey: input.runKey,
+      requestId: input.requestId,
+      scheduledFor: input.scheduledFor ?? null
     });
 
-    await this.markRunning(run.id, requestId);
+    await this.markRunning(run.id, input.requestId);
 
     try {
-      const remoteResult = await this.callRemoteJob(context, requestId);
+      const remoteResult = await this.callRemoteJob(input.context, input.requestId);
       if (remoteResult.remoteStatus < 200 || remoteResult.remoteStatus >= 300) {
         const failed = await this.markFailed(run.id, {
           remoteStatus: remoteResult.remoteStatus,
-          error: this.createRemoteErrorMetadata(requestId, remoteResult, "Remote app returned an error")
+          error: this.createRemoteErrorMetadata(input.requestId, remoteResult, "Remote app returned an error")
         });
-        await this.recordManualRunAudit(input.requestedByUserId, context, failed, requestId);
+        await this.recordManualRunAuditIfNeeded(input.auditActorId, input.context, failed, input.requestId);
         return failed;
       }
 
       const succeeded = await this.markSucceeded(run.id, {
         remoteStatus: remoteResult.remoteStatus,
-        metadata: this.createRemoteResultMetadata(requestId, remoteResult.durationMs)
+        metadata: this.createRemoteResultMetadata(input.requestId, remoteResult.durationMs)
       });
-      await this.recordManualRunAudit(input.requestedByUserId, context, succeeded, requestId);
+      await this.recordManualRunAuditIfNeeded(input.auditActorId, input.context, succeeded, input.requestId);
       return succeeded;
     } catch (error) {
       const failed = await this.markFailed(run.id, {
-        error: this.createCaughtErrorMetadata(requestId, error)
+        error: this.createCaughtErrorMetadata(input.requestId, error)
       });
-      await this.recordManualRunAudit(input.requestedByUserId, context, failed, requestId);
+      await this.recordManualRunAuditIfNeeded(input.auditActorId, input.context, failed, input.requestId);
       return failed;
     }
   }
@@ -151,6 +228,63 @@ export class AppJobsService {
 
   private createManualRunKey(context: AppJobExecutionContext, requestId: string): string {
     return `manual:${context.jobId}:${context.appInstallationId}:${requestId}`;
+  }
+
+  private resolveDueJobWindow(context: AppJobDueExecutionContext, now: Date): DueJobWindow | null {
+    const schedule = this.parseDailySchedule(context.scheduleJson);
+    if (!schedule) {
+      return null;
+    }
+
+    if (schedule.timezone !== APP_JOB_SCHEDULE_TIMEZONE.UTC) {
+      // TODO: B17 supports UTC execution only. Future scheduler work should resolve IANA timezones safely.
+      return null;
+    }
+
+    const [hourText, minuteText] = schedule.time.split(":");
+    const hour = Number(hourText);
+    const minute = Number(minuteText);
+    const nowHour = now.getUTCHours();
+    const nowMinute = now.getUTCMinutes();
+    const isDue = hour < nowHour || (hour === nowHour && minute <= nowMinute);
+    if (!isDue) {
+      return null;
+    }
+
+    const windowDate = this.formatUtcDateKey(now);
+    return {
+      runKey: `daily:${context.jobId}:${context.appInstallationId}:${windowDate}`,
+      scheduledFor: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hour, minute, 0, 0))
+    };
+  }
+
+  private parseDailySchedule(scheduleJson: unknown): AppJobDailySchedule | null {
+    if (typeof scheduleJson !== "object" || scheduleJson === null) {
+      return null;
+    }
+
+    const candidate = scheduleJson as Record<string, unknown>;
+    if (candidate.type !== APP_JOB_SCHEDULE_TYPE.DAILY) {
+      return null;
+    }
+
+    if (typeof candidate.time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(candidate.time)) {
+      return null;
+    }
+
+    if (typeof candidate.timezone !== "string") {
+      return null;
+    }
+
+    return {
+      type: APP_JOB_SCHEDULE_TYPE.DAILY,
+      time: candidate.time,
+      timezone: candidate.timezone
+    };
+  }
+
+  private formatUtcDateKey(date: Date): string {
+    return date.toISOString().slice(0, 10);
   }
 
   private async callRemoteJob(context: AppJobExecutionContext, requestId: string): Promise<RemoteJobCallResult> {
@@ -273,5 +407,18 @@ export class AppJobsService {
         requestId
       })
     });
+  }
+
+  private async recordManualRunAuditIfNeeded(
+    actorId: string | undefined,
+    context: AppJobExecutionContext,
+    run: AppJobRun,
+    requestId: string
+  ): Promise<void> {
+    if (!actorId) {
+      return;
+    }
+
+    await this.recordManualRunAudit(actorId, context, run, requestId);
   }
 }

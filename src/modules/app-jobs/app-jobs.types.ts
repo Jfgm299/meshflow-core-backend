@@ -53,6 +53,17 @@ export interface AppJobExecutionContext {
   enabled: boolean;
 }
 
+export interface AppJobDueExecutionContext extends AppJobExecutionContext {
+  scheduleJson: unknown;
+}
+
+export interface RunDueJobsResult {
+  considered: number;
+  executed: number;
+  skipped: number;
+  failed: number;
+}
+
 export interface ManualAppJobRunInput {
   jobDefinitionId: string;
   installationId: string;
