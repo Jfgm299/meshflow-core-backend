@@ -50,6 +50,9 @@ interface PreparedJobRunOptions {
   path?: string;
   timeoutMs?: number;
   installationStatus?: string;
+  jobId?: string;
+  enabled?: boolean;
+  scheduleJson?: unknown;
 }
 
 describeDatabase("App jobs run persistence (integration)", () => {
@@ -392,6 +395,149 @@ describeDatabase("App jobs manual execution endpoint (integration)", () => {
   });
 });
 
+describeDatabase("App jobs scheduler service (integration)", () => {
+  let databaseService: DatabaseService | undefined;
+  let service: AppJobsService;
+  let remoteServer: Server | undefined;
+  let remoteRequests: RemoteJobRequestRecord[] = [];
+
+  beforeAll(async () => {
+    remoteServer = createServer((req, res) => {
+      void handleRemoteJobRequest(req, res, remoteRequests);
+    });
+    await new Promise<void>((resolveServer) => remoteServer?.listen(4011, resolveServer));
+  });
+
+  beforeEach(async () => {
+    remoteRequests = [];
+    await resetDatabase();
+    databaseService = createDatabaseService();
+    await databaseService.onModuleInit();
+    service = new AppJobsService(new AppJobsRepository(databaseService));
+  });
+
+  afterEach(async () => {
+    if (databaseService) {
+      await databaseService.onModuleDestroy();
+      databaseService = undefined;
+    }
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolveServer, reject) => {
+      if (!remoteServer) {
+        resolveServer();
+        return;
+      }
+      remoteServer.close((error) => (error ? reject(error) : resolveServer()));
+    });
+    await resetDatabase();
+  });
+
+  it("executes one due enabled job for an active installation with trusted headers", async () => {
+    const deps = await prepareJobRunDependencies(getDatabaseService(databaseService));
+
+    const result = await service.runDueJobs(new Date("2026-01-01T10:30:00.000Z"));
+
+    expect(result).toMatchObject({ considered: 1, executed: 1, failed: 0, skipped: 0 });
+    expect(remoteRequests).toHaveLength(1);
+    const remoteRequest = remoteRequests[0];
+    expect(remoteRequest?.headers["x-meshflow-user-id"]).toBe(deps.userId);
+    expect(remoteRequest?.headers["x-meshflow-installation-id"]).toBe(deps.appInstallationId);
+    expect(remoteRequest?.headers["x-meshflow-app-id"]).toBe(deps.appId);
+    expect(remoteRequest?.headers["x-meshflow-app-version"]).toBe("1.0.0");
+    expect(remoteRequest?.headers["x-meshflow-job-id"]).toBe("daily-summary");
+
+    const [run] = await getDatabaseService(databaseService).db
+      .select()
+      .from(appJobRuns)
+      .where(eq(appJobRuns.runKey, `daily:daily-summary:${deps.appInstallationId}:2026-01-01`));
+    expect(run).toMatchObject({ status: APP_JOB_RUN_STATUS.SUCCEEDED, remoteStatus: 204 });
+    expect(run?.scheduledFor?.toISOString()).toBe("2026-01-01T10:00:00.000Z");
+  });
+
+  it("does not create a run for a disabled job", async () => {
+    await prepareJobRunDependencies(getDatabaseService(databaseService), { enabled: false });
+
+    const result = await service.runDueJobs(new Date("2026-01-01T10:30:00.000Z"));
+
+    expect(result).toMatchObject({ considered: 0, executed: 0, failed: 0, skipped: 0 });
+    expect(remoteRequests).toHaveLength(0);
+    const runs = await getDatabaseService(databaseService).db.select().from(appJobRuns);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("does not create a run for an uninstalled installation", async () => {
+    await prepareJobRunDependencies(getDatabaseService(databaseService), {
+      installationStatus: APP_INSTALLATION_STATUS.UNINSTALLED
+    });
+
+    const result = await service.runDueJobs(new Date("2026-01-01T10:30:00.000Z"));
+
+    expect(result).toMatchObject({ considered: 0, executed: 0, failed: 0, skipped: 0 });
+    expect(remoteRequests).toHaveLength(0);
+    const runs = await getDatabaseService(databaseService).db.select().from(appJobRuns);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("does not duplicate remote calls or runs for the same daily window", async () => {
+    const deps = await prepareJobRunDependencies(getDatabaseService(databaseService));
+    const now = new Date("2026-01-01T10:30:00.000Z");
+
+    await service.runDueJobs(now);
+    const secondResult = await service.runDueJobs(now);
+
+    expect(secondResult).toMatchObject({ considered: 1, executed: 0, failed: 0, skipped: 1 });
+    expect(remoteRequests).toHaveLength(1);
+    const runs = await getDatabaseService(databaseService).db
+      .select()
+      .from(appJobRuns)
+      .where(eq(appJobRuns.runKey, `daily:daily-summary:${deps.appInstallationId}:2026-01-01`));
+    expect(runs).toHaveLength(1);
+  });
+
+  it("creates a failed run for remote failures and continues to other due jobs", async () => {
+    const failedDeps = await prepareJobRunDependencies(getDatabaseService(databaseService), {
+      path: "/jobs/remote-error"
+    });
+    const succeededDeps = await prepareJobRunDependencies(getDatabaseService(databaseService), {
+      jobId: "daily-summary-success"
+    });
+
+    const result = await service.runDueJobs(new Date("2026-01-01T10:30:00.000Z"));
+
+    expect(result).toMatchObject({ considered: 2, executed: 2, failed: 1, skipped: 0 });
+    expect(remoteRequests).toHaveLength(2);
+
+    const failedRuns = await getDatabaseService(databaseService).db
+      .select()
+      .from(appJobRuns)
+      .where(eq(appJobRuns.runKey, `daily:daily-summary:${failedDeps.appInstallationId}:2026-01-01`));
+    expect(failedRuns).toHaveLength(1);
+    expect(failedRuns[0]).toMatchObject({ status: APP_JOB_RUN_STATUS.FAILED, remoteStatus: 500 });
+
+    const succeededRuns = await getDatabaseService(databaseService).db
+      .select()
+      .from(appJobRuns)
+      .where(eq(appJobRuns.runKey, `daily:daily-summary-success:${succeededDeps.appInstallationId}:2026-01-01`));
+    expect(succeededRuns).toHaveLength(1);
+    expect(succeededRuns[0]).toMatchObject({ status: APP_JOB_RUN_STATUS.SUCCEEDED, remoteStatus: 204 });
+  });
+
+  it("skips non-UTC daily schedules without creating a run", async () => {
+    await prepareJobRunDependencies(getDatabaseService(databaseService), {
+      scheduleJson: { type: "daily", time: "10:00", timezone: "America/Argentina/Buenos_Aires" }
+    });
+
+    const result = await service.runDueJobs(new Date("2026-01-01T10:30:00.000Z"));
+
+    expect(result).toMatchObject({ considered: 1, executed: 0, failed: 0, skipped: 1 });
+    expect(remoteRequests).toHaveLength(0);
+    const runs = await getDatabaseService(databaseService).db.select().from(appJobRuns);
+    expect(runs).toHaveLength(0);
+  });
+});
+
 async function prepareJobRunDependencies(
   databaseService: DatabaseService,
   options: PreparedJobRunOptions = {}
@@ -448,12 +594,12 @@ async function prepareJobRunDependencies(
     .insert(appJobDefinitions)
     .values({
       appVersionId: appVersion.id,
-      jobId: "daily-summary",
+      jobId: options.jobId ?? "daily-summary",
       name: "Daily summary",
       path: options.path ?? "/jobs/daily-summary",
       method: "POST",
-      scheduleJson: { kind: "cron", expression: "0 10 * * *" },
-      enabled: true,
+      scheduleJson: options.scheduleJson ?? { type: "daily", time: "10:00", timezone: "UTC" },
+      enabled: options.enabled ?? true,
       timeoutMs: options.timeoutMs ?? 30000
     })
     .returning();

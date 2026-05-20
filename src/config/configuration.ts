@@ -8,6 +8,8 @@ export interface AppConfiguration {
   adminEmail: string | undefined;
   adminPassword: string | undefined;
   registrySources: string[];
+  appJobsSchedulerEnabled: boolean;
+  appJobsSchedulerIntervalMs: number;
 }
 
 export function configuration(): AppConfiguration {
@@ -23,6 +25,8 @@ export function configuration(): AppConfiguration {
     registrySources: (process.env.REGISTRY_SOURCES ?? "")
       .split(",")
       .map((source) => source.trim())
-      .filter((source) => source.length > 0)
+      .filter((source) => source.length > 0),
+    appJobsSchedulerEnabled: process.env.APP_JOBS_SCHEDULER_ENABLED === "true",
+    appJobsSchedulerIntervalMs: Number(process.env.APP_JOBS_SCHEDULER_INTERVAL_MS ?? 60000)
   };
 }

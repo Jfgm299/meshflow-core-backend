@@ -1,10 +1,11 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { DatabaseService } from "../../database/database.service";
 import { appDefinitions, appInstallations, appJobDefinitions, appJobRuns, appVersions } from "../../database/schema";
 import { APP_INSTALLATION_STATUS, APP_JOB_RUN_STATUS, APP_VERSION_STATUS } from "../../database/schema/enums";
 import type {
   AppJobExecutionContext,
+  AppJobDueExecutionContext,
   AppJobRun,
   AppJobRunTransitionPatch,
   CreateAppJobRunInput
@@ -80,6 +81,44 @@ export class AppJobsRepository {
     }
 
     return row;
+  }
+
+  async findEnabledDailyJobContextsForActiveInstallations(): Promise<AppJobDueExecutionContext[]> {
+    return this.databaseService.db
+      .select({
+        appJobDefinitionId: appJobDefinitions.id,
+        appInstallationId: appInstallations.id,
+        userId: appInstallations.userId,
+        appDefinitionId: appDefinitions.id,
+        appVersionId: appVersions.id,
+        appId: appDefinitions.appId,
+        appVersion: appVersions.version,
+        baseUrl: appVersions.baseUrl,
+        jobId: appJobDefinitions.jobId,
+        jobPath: appJobDefinitions.path,
+        jobMethod: appJobDefinitions.method,
+        timeoutMs: appJobDefinitions.timeoutMs,
+        enabled: appJobDefinitions.enabled,
+        scheduleJson: appJobDefinitions.scheduleJson
+      })
+      .from(appJobDefinitions)
+      .innerJoin(appVersions, eq(appJobDefinitions.appVersionId, appVersions.id))
+      .innerJoin(appDefinitions, eq(appVersions.appDefinitionId, appDefinitions.id))
+      .innerJoin(
+        appInstallations,
+        and(
+          eq(appInstallations.appDefinitionId, appDefinitions.id),
+          eq(appInstallations.appVersionId, appVersions.id)
+        )
+      )
+      .where(
+        and(
+          eq(appJobDefinitions.enabled, true),
+          eq(appInstallations.status, APP_INSTALLATION_STATUS.INSTALLED),
+          eq(appVersions.status, APP_VERSION_STATUS.AVAILABLE)
+        )
+      )
+      .orderBy(asc(appJobDefinitions.id), asc(appInstallations.id));
   }
 
   async updateRun(runId: string, patch: AppJobRunTransitionPatch): Promise<AppJobRun> {
