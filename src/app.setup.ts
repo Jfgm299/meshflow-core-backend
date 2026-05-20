@@ -33,6 +33,7 @@ function setupSwagger(app: INestApplication): void {
     .addTag("app-store", "Registry-backed app catalog")
     .addTag("my-apps", "User app lifecycle")
     .addTag("app-gateway", "Gateway to installed remote apps")
+    .addTag("app-jobs", "Manual and scheduled app job execution")
     .addTag("internal-storage", "Remote app storage API")
     .build();
 

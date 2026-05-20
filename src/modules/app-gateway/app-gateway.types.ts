@@ -6,7 +6,8 @@ export const APP_GATEWAY_HEADER = {
   INSTALLATION_ID: "x-meshflow-installation-id",
   APP_ID: "x-meshflow-app-id",
   REQUEST_ID: "x-meshflow-request-id",
-  APP_VERSION: "x-meshflow-app-version"
+  APP_VERSION: "x-meshflow-app-version",
+  JOB_ID: "x-meshflow-job-id"
 } as const;
 
 export const APP_GATEWAY_METHOD = {

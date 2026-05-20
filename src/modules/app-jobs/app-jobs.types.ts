@@ -36,3 +36,26 @@ export interface AppJobRunTransitionPatch {
 
 export type AppJobTerminalStatus =
   typeof APP_JOB_RUN_STATUS.SUCCEEDED | typeof APP_JOB_RUN_STATUS.FAILED | typeof APP_JOB_RUN_STATUS.SKIPPED;
+
+export interface AppJobExecutionContext {
+  appJobDefinitionId: string;
+  appInstallationId: string;
+  userId: string;
+  appDefinitionId: string;
+  appVersionId: string;
+  appId: string;
+  appVersion: string;
+  baseUrl: string;
+  jobId: string;
+  jobPath: string;
+  jobMethod: string;
+  timeoutMs: number | null;
+  enabled: boolean;
+}
+
+export interface ManualAppJobRunInput {
+  jobDefinitionId: string;
+  installationId: string;
+  runKey?: string;
+  requestedByUserId: string;
+}
