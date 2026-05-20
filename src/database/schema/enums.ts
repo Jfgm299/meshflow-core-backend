@@ -36,6 +36,17 @@ export const SERVICE_TOKEN_STATUS = {
 export type ServiceTokenStatus =
   (typeof SERVICE_TOKEN_STATUS)[keyof typeof SERVICE_TOKEN_STATUS];
 
+export const APP_JOB_RUN_STATUS = {
+  PENDING: "pending",
+  RUNNING: "running",
+  SUCCEEDED: "succeeded",
+  FAILED: "failed",
+  SKIPPED: "skipped"
+} as const;
+
+export type AppJobRunStatus =
+  (typeof APP_JOB_RUN_STATUS)[keyof typeof APP_JOB_RUN_STATUS];
+
 export const ACTOR_TYPE = {
   USER: "user",
   APP: "app",
