@@ -1,9 +1,14 @@
-import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
-import { eq } from "drizzle-orm";
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { and, eq } from "drizzle-orm";
 import { DatabaseService } from "../../database/database.service";
-import { appJobRuns } from "../../database/schema";
-import { APP_JOB_RUN_STATUS } from "../../database/schema/enums";
-import type { AppJobRun, AppJobRunTransitionPatch, CreateAppJobRunInput } from "./app-jobs.types";
+import { appDefinitions, appInstallations, appJobDefinitions, appJobRuns, appVersions } from "../../database/schema";
+import { APP_INSTALLATION_STATUS, APP_JOB_RUN_STATUS, APP_VERSION_STATUS } from "../../database/schema/enums";
+import type {
+  AppJobExecutionContext,
+  AppJobRun,
+  AppJobRunTransitionPatch,
+  CreateAppJobRunInput
+} from "./app-jobs.types";
 
 @Injectable()
 export class AppJobsRepository {
@@ -31,6 +36,50 @@ export class AppJobsRepository {
     }
 
     return created;
+  }
+
+  async resolveExecutionContext(jobDefinitionId: string, installationId: string): Promise<AppJobExecutionContext> {
+    const [row] = await this.databaseService.db
+      .select({
+        appJobDefinitionId: appJobDefinitions.id,
+        appInstallationId: appInstallations.id,
+        userId: appInstallations.userId,
+        appDefinitionId: appDefinitions.id,
+        appVersionId: appVersions.id,
+        appId: appDefinitions.appId,
+        appVersion: appVersions.version,
+        baseUrl: appVersions.baseUrl,
+        jobId: appJobDefinitions.jobId,
+        jobPath: appJobDefinitions.path,
+        jobMethod: appJobDefinitions.method,
+        timeoutMs: appJobDefinitions.timeoutMs,
+        enabled: appJobDefinitions.enabled
+      })
+      .from(appJobDefinitions)
+      .innerJoin(appVersions, eq(appJobDefinitions.appVersionId, appVersions.id))
+      .innerJoin(appDefinitions, eq(appVersions.appDefinitionId, appDefinitions.id))
+      .innerJoin(
+        appInstallations,
+        and(
+          eq(appInstallations.id, installationId),
+          eq(appInstallations.appDefinitionId, appDefinitions.id),
+          eq(appInstallations.appVersionId, appVersions.id)
+        )
+      )
+      .where(
+        and(
+          eq(appJobDefinitions.id, jobDefinitionId),
+          eq(appInstallations.status, APP_INSTALLATION_STATUS.INSTALLED),
+          eq(appVersions.status, APP_VERSION_STATUS.AVAILABLE)
+        )
+      )
+      .limit(1);
+
+    if (!row) {
+      throw new ForbiddenException("Job is not available for the active installation");
+    }
+
+    return row;
   }
 
   async updateRun(runId: string, patch: AppJobRunTransitionPatch): Promise<AppJobRun> {

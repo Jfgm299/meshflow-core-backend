@@ -1,4 +1,5 @@
 import type {
+  AppJobRunAuditMetadataInput,
   GatewayAuditMetadataInput,
   LifecycleAuditMetadataInput,
   StorageAuditMetadataInput
@@ -35,6 +36,18 @@ export function buildGatewayAuditMetadata(input: GatewayAuditMetadataInput): Rec
     remoteStatus: input.remoteStatus,
     requestId: input.requestId
   };
+}
+
+export function buildAppJobRunAuditMetadata(input: AppJobRunAuditMetadataInput): Record<string, unknown> {
+  return compactObject({
+    appId: input.appId,
+    appVersion: input.appVersion,
+    jobId: input.jobId,
+    runId: input.runId,
+    runKey: input.runKey,
+    remoteStatus: input.remoteStatus,
+    requestId: input.requestId
+  });
 }
 
 function compactObject(input: Record<string, unknown>): Record<string, unknown> {

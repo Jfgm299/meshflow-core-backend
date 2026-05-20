@@ -5,6 +5,7 @@ export const AUDIT_ACTION = {
   APP_REINSTALL: "app.reinstall",
   APP_UPDATE: "app.update",
   APP_UNINSTALL: "app.uninstall",
+  APP_JOB_RUN: "app.job.run",
   GATEWAY_REQUEST: "gateway.request",
   STORAGE_RECORD_CREATE: "storage.record.create",
   STORAGE_RECORD_UPDATE: "storage.record.update",
@@ -53,5 +54,15 @@ export interface GatewayAuditMetadataInput {
   appVersion: string;
   method: string;
   remoteStatus: number;
+  requestId: string;
+}
+
+export interface AppJobRunAuditMetadataInput {
+  appId: string;
+  appVersion: string;
+  jobId: string;
+  runId: string;
+  runKey: string;
+  remoteStatus?: number | null;
   requestId: string;
 }
