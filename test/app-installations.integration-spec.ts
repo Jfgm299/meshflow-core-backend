@@ -9,8 +9,9 @@ import * as request from "supertest";
 import { AppModule } from "../src/app.module";
 import { setupApplication } from "../src/app.setup";
 import { DatabaseService } from "../src/database/database.service";
-import { appDefinitions, appInstallations, auditLogs } from "../src/database/schema";
-import { APP_INSTALLATION_STATUS } from "../src/database/schema/enums";
+import { appDefinitions, appInstallations, appVersions, auditLogs } from "../src/database/schema";
+import { APP_INSTALLATION_STATUS, APP_TYPE, APP_VERSION_STATUS } from "../src/database/schema/enums";
+import { AppInstallationsService } from "../src/modules/app-installations/app-installations.service";
 import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../src/modules/audit/audit.types";
 import { AppRegistryService } from "../src/modules/app-registry/app-registry.service";
 import { CORE_APP_ID } from "../src/modules/core-apps/core-app.constants";
@@ -316,6 +317,86 @@ describeDatabase("App installation lifecycle (integration)", () => {
     });
   });
 
+  it("force-updates active installations to latest and reports skipped cases", async () => {
+    app = await createTestApp("valid-registry.json");
+    databaseService = createDatabaseService();
+    await databaseService.onModuleInit();
+    const admin = await loginAsAdmin(app);
+    await syncConfiguredRegistry(app, admin.accessToken);
+
+    await request(app.getHttpServer())
+      .post("/my/apps/expenses/install")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .expect(201);
+
+    const uninstalledUser = await createUser(app, admin.accessToken, "force-update-uninstalled@meshflow.local");
+    const uninstalledLogin = await login(app, uninstalledUser.email, "created-user-password");
+    await request(app.getHttpServer())
+      .post("/my/apps/expenses/install")
+      .set("Authorization", `Bearer ${uninstalledLogin.accessToken}`)
+      .expect(201);
+    await request(app.getHttpServer())
+      .delete("/my/apps/expenses")
+      .set("Authorization", `Bearer ${uninstalledLogin.accessToken}`)
+      .expect(200);
+
+    await syncRegistryFixture(app, "expenses-v2-registry.json");
+
+    const latestUser = await createUser(app, admin.accessToken, "force-update-latest@meshflow.local");
+    const latestLogin = await login(app, latestUser.email, "created-user-password");
+    await request(app.getHttpServer())
+      .post("/my/apps/expenses/install")
+      .set("Authorization", `Bearer ${latestLogin.accessToken}`)
+      .expect(201);
+
+    const noLatestUser = await createUser(app, admin.accessToken, "force-update-no-latest@meshflow.local");
+    const noLatestInstallationId = await createNoLatestInstalledApp(databaseService, noLatestUser.id);
+
+    const activeInstallationsBefore = await databaseService.db
+      .select({ id: appInstallations.id })
+      .from(appInstallations)
+      .where(eq(appInstallations.status, APP_INSTALLATION_STATUS.INSTALLED));
+
+    const appInstallationsService = app.get(AppInstallationsService);
+    const result = await appInstallationsService.updateAllInstalledToLatest();
+
+    expect(result).toMatchObject({
+      scanned: activeInstallationsBefore.length,
+      updated: 1,
+      skippedNoLatest: 1,
+      failed: 0,
+      failures: []
+    });
+    expect(result.skippedLatest).toBe(result.scanned - result.updated - result.skippedNoLatest);
+
+    await expectInstalledVersion(databaseService, admin.user.id, "expenses", "1.1.0");
+    await expectInstalledVersion(databaseService, latestUser.id, "expenses", "1.1.0");
+    await expectNoActiveExpensesInstallation(databaseService, uninstalledUser.id);
+
+    const [noLatestInstallation] = await databaseService.db
+      .select({ appVersionId: appInstallations.appVersionId })
+      .from(appInstallations)
+      .where(eq(appInstallations.id, noLatestInstallationId));
+    expect(noLatestInstallation?.appVersionId).toBeDefined();
+
+    const updateLogs = await databaseService.db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, AUDIT_ACTION.APP_UPDATE));
+    expect(updateLogs).toHaveLength(1);
+    expect(updateLogs[0]).toMatchObject({
+      actorType: "system",
+      actorId: "system",
+      action: AUDIT_ACTION.APP_UPDATE,
+      targetType: AUDIT_TARGET_TYPE.APP_INSTALLATION,
+      metadata: {
+        appId: "expenses",
+        fromVersion: "1.0.0",
+        toVersion: "1.1.0"
+      }
+    });
+  });
+
   it("rejects explicit version selection for latest-only lifecycle endpoints", async () => {
     app = await createTestApp("valid-registry.json");
     const admin = await loginAsAdmin(app);
@@ -542,6 +623,86 @@ async function expectNoActiveExpensesInstallation(
       )
     );
   expect(rows).toHaveLength(0);
+}
+
+async function expectInstalledVersion(
+  databaseService: DatabaseService,
+  userId: string,
+  appId: string,
+  version: string
+): Promise<void> {
+  const [installedApp] = await databaseService.db
+    .select({ version: appVersions.version })
+    .from(appInstallations)
+    .innerJoin(appDefinitions, eq(appInstallations.appDefinitionId, appDefinitions.id))
+    .innerJoin(appVersions, eq(appInstallations.appVersionId, appVersions.id))
+    .where(
+      and(
+        eq(appInstallations.userId, userId),
+        eq(appDefinitions.appId, appId),
+        eq(appInstallations.status, APP_INSTALLATION_STATUS.INSTALLED)
+      )
+    );
+
+  expect(installedApp?.version).toBe(version);
+}
+
+async function createNoLatestInstalledApp(databaseService: DatabaseService, userId: string): Promise<string> {
+  const [definition] = await databaseService.db
+    .insert(appDefinitions)
+    .values({
+      appId: "no-latest-app",
+      name: "No Latest App",
+      publisher: "meshflow-test",
+      type: APP_TYPE.REMOTE_SERVICE,
+      isCore: false
+    })
+    .returning({ id: appDefinitions.id });
+
+  if (!definition) {
+    throw new Error("Failed to create no-latest app definition");
+  }
+
+  const [version] = await databaseService.db
+    .insert(appVersions)
+    .values({
+      appDefinitionId: definition.id,
+      version: "1.0.0",
+      coreCompatibility: ">=1.0.0",
+      manifestUrl: "internal://no-latest-app/manifest.json",
+      baseUrl: "internal://no-latest-app",
+      healthPath: "/health",
+      openapiPath: "/docs-json",
+      manifestJson: {
+        schemaVersion: "1.0",
+        id: "no-latest-app",
+        name: "No Latest App",
+        version: "1.0.0",
+        type: APP_TYPE.REMOTE_SERVICE
+      },
+      status: APP_VERSION_STATUS.DEPRECATED
+    })
+    .returning({ id: appVersions.id });
+
+  if (!version) {
+    throw new Error("Failed to create no-latest app version");
+  }
+
+  const [installation] = await databaseService.db
+    .insert(appInstallations)
+    .values({
+      userId,
+      appDefinitionId: definition.id,
+      appVersionId: version.id,
+      status: APP_INSTALLATION_STATUS.INSTALLED
+    })
+    .returning({ id: appInstallations.id });
+
+  if (!installation) {
+    throw new Error("Failed to create no-latest app installation");
+  }
+
+  return installation.id;
 }
 
 function fixtureUrl(registryFixture: string): string {
