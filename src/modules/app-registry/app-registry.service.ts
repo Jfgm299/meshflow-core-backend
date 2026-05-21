@@ -4,14 +4,19 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import Ajv from "ajv";
 import * as semver from "semver";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { StructuredLogger } from "../../common/logging/structured-logger";
 import { DatabaseService } from "../../database/database.service";
 import { appCollections, appDefinitions, appJobDefinitions, appPermissions, appVersions } from "../../database/schema";
 import { APP_TYPE, APP_VERSION_STATUS } from "../../database/schema/enums";
 import { AppManifestService } from "../app-manifest/app-manifest.service";
 import { APP_REGISTRY_SCHEMA } from "./app-registry.schema";
-import type { AppRegistryDocument, CatalogAppView, RegistrySyncResult } from "./app-registry.types";
+import type {
+  AppRegistryDocument,
+  CatalogAppView,
+  DeprecatedVersionsResult,
+  RegistrySyncResult
+} from "./app-registry.types";
 
 @Injectable()
 export class AppRegistryService {
@@ -257,6 +262,62 @@ export class AppRegistryService {
     }
 
     return [...apps.values()];
+  }
+
+  async deprecateNonLatestVersions(): Promise<DeprecatedVersionsResult> {
+    const result: DeprecatedVersionsResult = {
+      scannedAppDefinitions: 0,
+      deprecatedVersions: 0,
+      skippedLatestVersions: 0,
+      skippedNoAvailableLatest: 0
+    };
+
+    const definitions = await this.databaseService.db
+      .select({ id: appDefinitions.id })
+      .from(appDefinitions);
+
+    result.scannedAppDefinitions = definitions.length;
+
+    for (const definition of definitions) {
+      const availableOnlyVersions = await this.databaseService.db
+        .select({ id: appVersions.id, version: appVersions.version })
+        .from(appVersions)
+        .where(
+          and(
+            eq(appVersions.appDefinitionId, definition.id),
+            eq(appVersions.status, APP_VERSION_STATUS.AVAILABLE)
+          )
+        );
+
+      const validAvailableVersions = availableOnlyVersions.filter((version) => semver.valid(version.version));
+      const latestAvailableVersion = validAvailableVersions.sort((left, right) =>
+        semver.rcompare(left.version, right.version)
+      )[0];
+
+      if (!latestAvailableVersion) {
+        result.skippedNoAvailableLatest += 1;
+        continue;
+      }
+
+      result.skippedLatestVersions += 1;
+
+      const deprecatedVersionIds = validAvailableVersions
+        .filter((version) => version.id !== latestAvailableVersion.id)
+        .map((version) => version.id);
+
+      if (deprecatedVersionIds.length === 0) {
+        continue;
+      }
+
+      await this.databaseService.db
+        .update(appVersions)
+        .set({ status: APP_VERSION_STATUS.DEPRECATED, updatedAt: new Date() })
+        .where(inArray(appVersions.id, deprecatedVersionIds));
+
+      result.deprecatedVersions += deprecatedVersionIds.length;
+    }
+
+    return result;
   }
 
   validate(input: unknown): AppRegistryDocument {

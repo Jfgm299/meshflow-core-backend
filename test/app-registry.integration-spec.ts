@@ -179,6 +179,41 @@ describeDatabase("App registry sync (integration)", () => {
       });
   });
 
+  it("deprecates non-latest available versions and leaves latest and blocked unchanged", async () => {
+    const appId = "deprecate-non-latest-app";
+
+    for (const version of ["1.0.0", "1.1.0", "2.0.0", "3.0.0"]) {
+      const registryUrl = await writeRegistryFixture(tempRegistryDir, appId, [], version);
+      await expect(appRegistryService.syncSources([registryUrl])).resolves.toEqual({
+        syncedApps: 1,
+        syncedVersions: 1,
+        failedApps: []
+      });
+    }
+
+    await setAppVersionStatus(appId, "3.0.0", APP_VERSION_STATUS.BLOCKED);
+
+    const firstResult = await appRegistryService.deprecateNonLatestVersions();
+
+    expect(firstResult.scannedAppDefinitions).toBeGreaterThanOrEqual(1);
+    expect(firstResult.deprecatedVersions).toBeGreaterThanOrEqual(2);
+    expect(firstResult.skippedLatestVersions).toBeGreaterThanOrEqual(1);
+
+    await expect(readAppVersions(appId)).resolves.toEqual([
+      { version: "1.0.0", status: APP_VERSION_STATUS.DEPRECATED },
+      { version: "1.1.0", status: APP_VERSION_STATUS.DEPRECATED },
+      { version: "2.0.0", status: APP_VERSION_STATUS.AVAILABLE },
+      { version: "3.0.0", status: APP_VERSION_STATUS.BLOCKED }
+    ]);
+
+    await expect(appRegistryService.deprecateNonLatestVersions()).resolves.toEqual({
+      scannedAppDefinitions: firstResult.scannedAppDefinitions,
+      deprecatedVersions: 0,
+      skippedLatestVersions: firstResult.skippedLatestVersions,
+      skippedNoAvailableLatest: firstResult.skippedNoAvailableLatest
+    });
+  });
+
   it("replaces stale job definitions when the same app version is re-synced", async () => {
     const firstRegistryUrl = await writeRegistryFixture(tempRegistryDir, "replace-jobs-app", [
       createManifestJob({ id: "old-job", name: "Old job" })
@@ -270,6 +305,17 @@ describeDatabase("App registry sync (integration)", () => {
       .update(appVersions)
       .set({ status })
       .where(eq(appVersions.id, targetVersion.id));
+  }
+
+  async function readAppVersions(
+    appId: string
+  ): Promise<Array<{ version: string; status: AppVersionStatus }>> {
+    return databaseService.db
+      .select({ version: appVersions.version, status: appVersions.status })
+      .from(appVersions)
+      .innerJoin(appDefinitions, eq(appVersions.appDefinitionId, appDefinitions.id))
+      .where(eq(appDefinitions.appId, appId))
+      .orderBy(appVersions.version) as Promise<Array<{ version: string; status: AppVersionStatus }>>;
   }
 });
 
