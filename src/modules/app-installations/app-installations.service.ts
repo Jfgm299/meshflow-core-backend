@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import { and, eq, ne } from "drizzle-orm";
 import * as semver from "semver";
+import { StructuredLogger } from "../../common/logging/structured-logger";
 import { DatabaseService } from "../../database/database.service";
 import { appDefinitions, appInstallations, appPermissions, appVersions } from "../../database/schema";
 import { ACTOR_TYPE, APP_INSTALLATION_STATUS, APP_VERSION_STATUS } from "../../database/schema/enums";
@@ -19,7 +20,13 @@ import { AuditService } from "../audit/audit.service";
 import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../audit/audit.types";
 import { ServiceTokensService } from "../service-tokens/service-tokens.service";
 import type { AppManifest } from "../app-manifest/app-manifest.types";
-import type { AppLifecycleResult, AppUpdateResult, InstalledAppView, PermissionDiff } from "./app-installations.types";
+import type {
+  AppLifecycleResult,
+  AppUpdateResult,
+  ForceUpdateInstalledAppsResult,
+  InstalledAppView,
+  PermissionDiff
+} from "./app-installations.types";
 
 interface AppDefinitionRow {
   id: string;
@@ -64,6 +71,8 @@ interface ChecksumParts {
 
 @Injectable()
 export class AppInstallationsService {
+  private readonly logger = new StructuredLogger(AppInstallationsService.name);
+
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly appManifestService: AppManifestService,
@@ -342,6 +351,66 @@ export class AppInstallationsService {
     };
   }
 
+  async updateAllInstalledToLatest(): Promise<ForceUpdateInstalledAppsResult> {
+    const activeInstallations = await this.listActiveInstallationsForForceUpdate();
+    const result: ForceUpdateInstalledAppsResult = {
+      scanned: activeInstallations.length,
+      updated: 0,
+      skippedLatest: 0,
+      skippedNoLatest: 0,
+      failed: 0,
+      failures: []
+    };
+    const latestByDefinitionId = new Map<string, AppVersionRow | null>();
+
+    this.logger.info({
+      event: "app-installations.force-update.started",
+      message: "Started force-updating installed apps to latest available versions",
+      details: { scanned: result.scanned }
+    });
+
+    for (const activeInstallation of activeInstallations) {
+      try {
+        const latestVersion = await this.getCachedLatestAvailableVersion(
+          activeInstallation.definition.id,
+          latestByDefinitionId
+        );
+
+        if (!latestVersion) {
+          result.skippedNoLatest += 1;
+          continue;
+        }
+
+        if (activeInstallation.appVersionId === latestVersion.id) {
+          result.skippedLatest += 1;
+          continue;
+        }
+
+        this.validatePersistedManifest(latestVersion, activeInstallation.definition.appId);
+        await this.verifyChecksum(latestVersion);
+        await this.verifyHealthcheck(latestVersion);
+
+        await this.forceUpdateInstallationToLatest(activeInstallation, latestVersion);
+        result.updated += 1;
+      } catch (error) {
+        result.failed += 1;
+        result.failures.push({
+          installationId: activeInstallation.id,
+          appId: activeInstallation.definition.appId,
+          reason: this.getErrorMessage(error)
+        });
+      }
+    }
+
+    this.logger.info({
+      event: "app-installations.force-update.completed",
+      message: "Completed force-updating installed apps to latest available versions",
+      details: result
+    });
+
+    return result;
+  }
+
   private async getDefinition(appId: string): Promise<AppDefinitionRow> {
     const [definition] = await this.databaseService.db
       .select({
@@ -441,6 +510,111 @@ export class AppInstallationsService {
         manifestJson: row.manifestJson
       }
     };
+  }
+
+  private async listActiveInstallationsForForceUpdate(): Promise<ActiveInstallationRow[]> {
+    const rows = await this.databaseService.db
+      .select({
+        id: appInstallations.id,
+        userId: appInstallations.userId,
+        appDefinitionId: appInstallations.appDefinitionId,
+        appVersionId: appInstallations.appVersionId,
+        status: appInstallations.status,
+        installedAt: appInstallations.installedAt,
+        updatedAt: appInstallations.updatedAt,
+        uninstalledAt: appInstallations.uninstalledAt,
+        definitionId: appDefinitions.id,
+        appId: appDefinitions.appId,
+        name: appDefinitions.name,
+        publisher: appDefinitions.publisher,
+        isCore: appDefinitions.isCore,
+        versionId: appVersions.id,
+        versionAppDefinitionId: appVersions.appDefinitionId,
+        version: appVersions.version,
+        manifestUrl: appVersions.manifestUrl,
+        packageUrl: appVersions.packageUrl,
+        checksum: appVersions.checksum,
+        baseUrl: appVersions.baseUrl,
+        healthPath: appVersions.healthPath,
+        manifestJson: appVersions.manifestJson
+      })
+      .from(appInstallations)
+      .innerJoin(appDefinitions, eq(appInstallations.appDefinitionId, appDefinitions.id))
+      .innerJoin(appVersions, eq(appInstallations.appVersionId, appVersions.id))
+      .where(eq(appInstallations.status, APP_INSTALLATION_STATUS.INSTALLED));
+
+    return rows.map((row) => ({
+      id: row.id,
+      userId: row.userId,
+      appDefinitionId: row.appDefinitionId,
+      appVersionId: row.appVersionId,
+      status: row.status,
+      installedAt: row.installedAt,
+      updatedAt: row.updatedAt,
+      uninstalledAt: row.uninstalledAt,
+      definition: {
+        id: row.definitionId,
+        appId: row.appId,
+        name: row.name,
+        publisher: row.publisher,
+        isCore: row.isCore
+      },
+      version: {
+        id: row.versionId,
+        appDefinitionId: row.versionAppDefinitionId,
+        version: row.version,
+        manifestUrl: row.manifestUrl,
+        packageUrl: row.packageUrl,
+        checksum: row.checksum,
+        baseUrl: row.baseUrl,
+        healthPath: row.healthPath,
+        manifestJson: row.manifestJson
+      }
+    }));
+  }
+
+  private async getCachedLatestAvailableVersion(
+    appDefinitionId: string,
+    latestByDefinitionId: Map<string, AppVersionRow | null>
+  ): Promise<AppVersionRow | null> {
+    if (latestByDefinitionId.has(appDefinitionId)) {
+      return latestByDefinitionId.get(appDefinitionId) ?? null;
+    }
+
+    const latestVersion = (await this.getAvailableVersions(appDefinitionId))[0] ?? null;
+    latestByDefinitionId.set(appDefinitionId, latestVersion);
+    return latestVersion;
+  }
+
+  private async forceUpdateInstallationToLatest(
+    activeInstallation: ActiveInstallationRow,
+    latestVersion: AppVersionRow
+  ): Promise<void> {
+    const permissionDiff = await this.getPermissionDiff(activeInstallation.version.id, latestVersion.id);
+
+    await this.databaseService.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(appInstallations)
+        .set({ appVersionId: latestVersion.id, updatedAt: new Date() })
+        .where(
+          and(
+            eq(appInstallations.id, activeInstallation.id),
+            eq(appInstallations.status, APP_INSTALLATION_STATUS.INSTALLED)
+          )
+        )
+        .returning();
+
+      if (!updated) {
+        throw new Error("Failed to force-update app installation");
+      }
+
+      await this.recordSystemLifecycleAudit(tx, AUDIT_ACTION.APP_UPDATE, updated.id, buildLifecycleAuditMetadata({
+        appId: activeInstallation.definition.appId,
+        fromVersion: activeInstallation.version.version,
+        toVersion: latestVersion.version,
+        permissionDiff
+      }));
+    });
   }
 
   private async resolveLatestAvailableVersion(appDefinitionId: string): Promise<AppVersionRow> {
@@ -595,6 +769,37 @@ export class AppInstallationsService {
       },
       tx
     );
+  }
+
+  private async recordSystemLifecycleAudit(
+    tx: Parameters<AuditService["record"]>[1],
+    action: typeof AUDIT_ACTION[keyof typeof AUDIT_ACTION],
+    installationId: string,
+    metadata: Record<string, unknown>
+  ): Promise<void> {
+    if (!tx) {
+      throw new Error("Transaction is required for lifecycle audit");
+    }
+
+    await this.auditService.record(
+      {
+        actorType: ACTOR_TYPE.SYSTEM,
+        actorId: "system",
+        action,
+        targetType: AUDIT_TARGET_TYPE.APP_INSTALLATION,
+        targetId: installationId,
+        metadata
+      },
+      tx
+    );
+  }
+
+  private getErrorMessage(error: unknown): string {
+    if (error instanceof Error) {
+      return error.message;
+    }
+
+    return "Unknown error";
   }
 
   private toInstalledAppView(input: {

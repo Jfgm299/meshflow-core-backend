@@ -34,3 +34,18 @@ export interface AppLifecycleResult {
 export interface AppUpdateResult extends AppLifecycleResult {
   permissionDiff: PermissionDiff;
 }
+
+export interface ForceUpdateInstalledAppsFailure {
+  installationId: string;
+  appId: string;
+  reason: string;
+}
+
+export interface ForceUpdateInstalledAppsResult {
+  scanned: number;
+  updated: number;
+  skippedLatest: number;
+  skippedNoLatest: number;
+  failed: number;
+  failures: ForceUpdateInstalledAppsFailure[];
+}
