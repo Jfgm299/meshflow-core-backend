@@ -84,7 +84,7 @@ describeDatabase("Service tokens (integration)", () => {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ status: "ok" }));
     });
-    await new Promise<void>((resolveServer) => healthServer?.listen(4010, resolveServer));
+    await new Promise<void>((resolveServer) => healthServer?.listen(14010, resolveServer));
   });
 
   beforeEach(async () => {

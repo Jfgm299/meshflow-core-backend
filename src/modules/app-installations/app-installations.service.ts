@@ -128,9 +128,9 @@ export class AppInstallationsService {
     return views.sort((left, right) => left.appId.localeCompare(right.appId));
   }
 
-  async install(userId: string, appId: string, requestedVersion?: string): Promise<AppLifecycleResult> {
+  async install(userId: string, appId: string): Promise<AppLifecycleResult> {
     const definition = await this.getDefinition(appId);
-    const version = await this.resolveVersion(definition.id, requestedVersion);
+    const version = await this.resolveLatestAvailableVersion(definition.id);
     this.validatePersistedManifest(version, appId);
     await this.verifyChecksum(version);
     await this.verifyHealthcheck(version);
@@ -197,11 +197,9 @@ export class AppInstallationsService {
     };
   }
 
-  async update(userId: string, appId: string, requestedVersion?: string): Promise<AppUpdateResult> {
+  async update(userId: string, appId: string): Promise<AppUpdateResult> {
     const activeInstallation = await this.getActiveInstallation(userId, appId);
-    const targetVersion = requestedVersion
-      ? await this.resolveVersion(activeInstallation.definition.id, requestedVersion)
-      : await this.resolveLatestAvailableVersion(activeInstallation.definition.id);
+    const targetVersion = await this.resolveLatestAvailableVersion(activeInstallation.definition.id);
 
     if (semver.lte(targetVersion.version, activeInstallation.version.version)) {
       throw new ConflictException("No update available");
@@ -247,11 +245,9 @@ export class AppInstallationsService {
     };
   }
 
-  async reinstall(userId: string, appId: string, requestedVersion?: string): Promise<AppLifecycleResult> {
+  async reinstall(userId: string, appId: string): Promise<AppLifecycleResult> {
     const activeInstallation = await this.getActiveInstallation(userId, appId);
-    const targetVersion = requestedVersion
-      ? await this.resolveVersion(activeInstallation.definition.id, requestedVersion)
-      : await this.resolveVersion(activeInstallation.definition.id, activeInstallation.version.version);
+    const targetVersion = await this.resolveLatestAvailableVersion(activeInstallation.definition.id);
 
     this.validatePersistedManifest(targetVersion, appId);
     await this.verifyChecksum(targetVersion);
@@ -445,23 +441,6 @@ export class AppInstallationsService {
         manifestJson: row.manifestJson
       }
     };
-  }
-
-  private async resolveVersion(appDefinitionId: string, requestedVersion?: string): Promise<AppVersionRow> {
-    if (requestedVersion && !semver.valid(requestedVersion)) {
-      throw new BadRequestException("Requested version must be valid semver");
-    }
-
-    const versions = await this.getAvailableVersions(appDefinitionId);
-    const version = requestedVersion
-      ? versions.find((candidate) => candidate.version === requestedVersion)
-      : versions[0];
-
-    if (!version) {
-      throw new NotFoundException("App version not found");
-    }
-
-    return version;
   }
 
   private async resolveLatestAvailableVersion(appDefinitionId: string): Promise<AppVersionRow> {

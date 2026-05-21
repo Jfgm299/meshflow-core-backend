@@ -58,7 +58,7 @@ describeDatabase("App gateway (integration)", () => {
     remoteServer = createServer((req, res) => {
       void handleRemoteRequest(req, res, remoteRequests);
     });
-    await new Promise<void>((resolveServer) => remoteServer?.listen(4010, resolveServer));
+    await new Promise<void>((resolveServer) => remoteServer?.listen(14010, resolveServer));
   });
 
   beforeEach(async () => {
