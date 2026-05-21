@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ForbiddenException, Injectable, ServiceUnavailableException } from "@nestjs/common";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { ERROR_CODE, type MeshFlowErrorResponse } from "../../common/errors/error-codes";
 import { StructuredLogger } from "../../common/logging/structured-logger";
 import { DatabaseService } from "../../database/database.service";
@@ -126,7 +126,7 @@ export class AppGatewayService {
           eq(appDefinitions.appId, appId),
           eq(appInstallations.userId, userId),
           eq(appInstallations.status, APP_INSTALLATION_STATUS.INSTALLED),
-          eq(appVersions.status, APP_VERSION_STATUS.AVAILABLE)
+          inArray(appVersions.status, [APP_VERSION_STATUS.AVAILABLE, APP_VERSION_STATUS.DEPRECATED])
         )
       )
       .limit(1);
