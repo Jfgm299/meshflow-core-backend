@@ -70,7 +70,7 @@ describeDatabase("V1 backend verification (integration)", () => {
     remoteServer = createServer((req, res) => {
       void handleRemoteAppRequest(req, res, remoteState);
     });
-    await new Promise<void>((resolveServer) => remoteServer?.listen(4010, resolveServer));
+    await new Promise<void>((resolveServer) => remoteServer?.listen(14010, resolveServer));
   });
 
   beforeEach(async () => {

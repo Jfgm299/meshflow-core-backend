@@ -255,7 +255,7 @@ async function writeRegistryFixture(
         publisher: "meshflow",
         compatibility: { core: ">=1.0.0" },
         service: {
-          baseUrl: "http://localhost:4010",
+          baseUrl: "http://localhost:14010",
           healthPath: "/health",
           openapiPath: "/openapi.json"
         },
