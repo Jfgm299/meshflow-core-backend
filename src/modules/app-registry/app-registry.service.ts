@@ -219,7 +219,8 @@ export class AppRegistryService {
         openapiPath: appVersions.openapiPath
       })
       .from(appDefinitions)
-      .innerJoin(appVersions, eq(appDefinitions.id, appVersions.appDefinitionId));
+      .innerJoin(appVersions, eq(appDefinitions.id, appVersions.appDefinitionId))
+      .where(eq(appVersions.status, APP_VERSION_STATUS.AVAILABLE));
 
     const apps = new Map<string, CatalogAppView>();
 
@@ -237,13 +238,21 @@ export class AppRegistryService {
           versions: []
         } satisfies CatalogAppView);
 
-      app.versions.push({
-        version: row.version,
-        status: row.status,
-        baseUrl: row.baseUrl,
-        healthPath: row.healthPath,
-        openapiPath: row.openapiPath
-      });
+      const currentLatestVersion = app.versions[0];
+      if (currentLatestVersion && semver.gte(currentLatestVersion.version, row.version)) {
+        apps.set(row.id, app);
+        continue;
+      }
+
+      app.versions = [
+        {
+          version: row.version,
+          status: row.status,
+          baseUrl: row.baseUrl,
+          healthPath: row.healthPath,
+          openapiPath: row.openapiPath
+        }
+      ];
       apps.set(row.id, app);
     }
 

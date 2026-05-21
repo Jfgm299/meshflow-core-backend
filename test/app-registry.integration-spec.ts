@@ -6,11 +6,12 @@ import type { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import * as cookieParser from "cookie-parser";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import * as request from "supertest";
 import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
 import { appDefinitions, appJobDefinitions, appVersions } from "../src/database/schema";
+import { APP_VERSION_STATUS, type AppVersionStatus } from "../src/database/schema/enums";
 import { AppRegistryService } from "../src/modules/app-registry/app-registry.service";
 
 const RUN_DATABASE_INTEGRATION_TESTS = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
@@ -19,6 +20,16 @@ const describeDatabase = RUN_DATABASE_INTEGRATION_TESTS ? describe : describe.sk
 
 interface AuthResponseBody {
   accessToken: string;
+}
+
+interface CatalogVersionResponse {
+  version: string;
+  status: string;
+}
+
+interface CatalogAppResponse {
+  appId: string;
+  versions: CatalogVersionResponse[];
 }
 
 describeDatabase("App registry sync (integration)", () => {
@@ -72,7 +83,7 @@ describeDatabase("App registry sync (integration)", () => {
       .set("Authorization", `Bearer ${accessToken}`)
       .expect(200)
       .expect((response) => {
-        const apps = response.body as Array<{ appId: string; versions: Array<{ version: string }> }>;
+        const apps = response.body as CatalogAppResponse[];
         expect(apps.map((catalogApp) => catalogApp.appId)).toEqual(
           expect.arrayContaining(["app-store", "settings", "expenses"])
         );
@@ -124,6 +135,48 @@ describeDatabase("App registry sync (integration)", () => {
         timeoutMs: 5000
       })
     ]);
+  });
+
+  it("lists only the latest available catalog version and hides non-available versions", async () => {
+    const accessToken = await loginAsAdmin(app);
+    const appId = "latest-catalog-app";
+
+    for (const version of ["1.0.0", "1.1.0", "2.0.0", "3.0.0"]) {
+      const registryUrl = await writeRegistryFixture(tempRegistryDir, appId, [], version);
+      await expect(appRegistryService.syncSources([registryUrl])).resolves.toEqual({
+        syncedApps: 1,
+        syncedVersions: 1,
+        failedApps: []
+      });
+    }
+
+    await setAppVersionStatus(appId, "2.0.0", APP_VERSION_STATUS.DEPRECATED);
+    await setAppVersionStatus(appId, "3.0.0", APP_VERSION_STATUS.BLOCKED);
+
+    await request(app.getHttpServer())
+      .get("/app-store/apps")
+      .set("Authorization", `Bearer ${accessToken}`)
+      .expect(200)
+      .expect((response) => {
+        const apps = response.body as CatalogAppResponse[];
+        const catalogApp = apps.find((candidate) => candidate.appId === appId);
+
+        expect(catalogApp?.versions).toEqual([
+          expect.objectContaining({ version: "1.1.0", status: APP_VERSION_STATUS.AVAILABLE })
+        ]);
+      });
+
+    await request(app.getHttpServer())
+      .get(`/app-store/apps/${appId}`)
+      .set("Authorization", `Bearer ${accessToken}`)
+      .expect(200)
+      .expect((response) => {
+        const catalogApp = response.body as CatalogAppResponse;
+
+        expect(catalogApp.versions).toEqual([
+          expect.objectContaining({ version: "1.1.0", status: APP_VERSION_STATUS.AVAILABLE })
+        ]);
+      });
   });
 
   it("replaces stale job definitions when the same app version is re-synced", async () => {
@@ -197,6 +250,27 @@ describeDatabase("App registry sync (integration)", () => {
       .where(eq(appDefinitions.appId, appId))
       .orderBy(appJobDefinitions.jobId);
   }
+
+  async function setAppVersionStatus(
+    appId: string,
+    version: string,
+    status: AppVersionStatus
+  ): Promise<void> {
+    const [targetVersion] = await databaseService.db
+      .select({ id: appVersions.id })
+      .from(appVersions)
+      .innerJoin(appDefinitions, eq(appVersions.appDefinitionId, appDefinitions.id))
+      .where(and(eq(appDefinitions.appId, appId), eq(appVersions.version, version)));
+
+    if (!targetVersion) {
+      throw new Error(`Expected ${appId} ${version} to exist`);
+    }
+
+    await databaseService.db
+      .update(appVersions)
+      .set({ status })
+      .where(eq(appVersions.id, targetVersion.id));
+  }
 });
 
 interface ManifestJobFixture {
@@ -238,10 +312,11 @@ function createManifestJob(overrides: ManifestJobFixtureOverrides): ManifestJobF
 async function writeRegistryFixture(
   directory: string,
   appId: string,
-  jobs: ManifestJobFixture[]
+  jobs: ManifestJobFixture[],
+  version = "1.0.0"
 ): Promise<string> {
-  const manifestFileName = `${appId}-manifest.json`;
-  const registryFileName = `${appId}-registry.json`;
+  const manifestFileName = `${appId}-${version}-manifest.json`;
+  const registryFileName = `${appId}-${version}-registry.json`;
 
   await writeFile(
     resolve(directory, manifestFileName),
@@ -250,7 +325,7 @@ async function writeRegistryFixture(
         schemaVersion: "1.0",
         id: appId,
         name: appId,
-        version: "1.0.0",
+        version,
         type: "remote-service",
         publisher: "meshflow",
         compatibility: { core: ">=1.0.0" },
@@ -278,7 +353,7 @@ async function writeRegistryFixture(
         apps: [
           {
             id: appId,
-            latestVersion: "1.0.0",
+            latestVersion: version,
             manifestUrl: `./${manifestFileName}`,
             packageUrl: "./package.txt",
             checksum: "sha256:8f453d36f85c09ca38aa7786ddb067972d64c96796d297974857c42cf298baf2"
