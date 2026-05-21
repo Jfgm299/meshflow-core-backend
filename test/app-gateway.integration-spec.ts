@@ -6,7 +6,8 @@ import { ConfigService } from "@nestjs/config";
 import { eq, sql } from "drizzle-orm";
 import * as request from "supertest";
 import { DatabaseService } from "../src/database/database.service";
-import { auditLogs } from "../src/database/schema";
+import { auditLogs, appVersions } from "../src/database/schema";
+import { APP_VERSION_STATUS, type AppVersionStatus } from "../src/database/schema/enums";
 import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "../src/modules/audit/audit.types";
 import { createTestApp as createConfiguredTestApp } from "./create-test-app";
 
@@ -103,6 +104,43 @@ describeDatabase("App gateway (integration)", () => {
       });
 
     expect(remoteRequests.at(-1)?.url).toBe("/ping?x=1");
+  });
+
+  it("routes an installed deprecated app version and keeps MeshFlow headers", async () => {
+    app = await createTestApp();
+    const admin = await prepareInstalledExpenses(app);
+    await setExpensesVersionStatus(APP_VERSION_STATUS.DEPRECATED);
+
+    await request(app.getHttpServer())
+      .get("/apps/expenses/api/headers")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .expect(200)
+      .expect((response) => {
+        const headers = (response.body as GatewayJsonBody).headers ?? {};
+        expect(headers["x-meshflow-user-id"]).toBe(admin.user.id);
+        expect(headers["x-meshflow-app-id"]).toBe("expenses");
+        expect(headers["x-meshflow-app-version"]).toBe("1.0.0");
+      });
+
+    expect(remoteRequests.at(-1)?.url).toBe("/headers");
+  });
+
+  it("blocks an installed blocked app version before forwarding", async () => {
+    app = await createTestApp();
+    const admin = await prepareInstalledExpenses(app);
+    await setExpensesVersionStatus(APP_VERSION_STATUS.BLOCKED);
+    remoteRequests = [];
+
+    await request(app.getHttpServer())
+      .get("/apps/expenses/api/ping")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .expect(403)
+      .expect((response) => {
+        const body = response.body as GatewayJsonBody;
+        expect(body.error?.code).toBe("FORBIDDEN");
+      });
+
+    expect(remoteRequests).toHaveLength(0);
   });
 
   it("forwards method, body, query, and allowed content-type headers", async () => {
@@ -474,6 +512,19 @@ async function installExpenses(app: INestApplication, accessToken: string): Prom
     .post("/my/apps/expenses/install")
     .set("Authorization", `Bearer ${accessToken}`)
     .expect(201);
+}
+
+async function setExpensesVersionStatus(status: AppVersionStatus): Promise<void> {
+  const databaseService = createDatabaseService();
+  await databaseService.onModuleInit();
+  try {
+    await databaseService.db
+      .update(appVersions)
+      .set({ status, updatedAt: new Date() })
+      .where(eq(appVersions.version, "1.0.0"));
+  } finally {
+    await databaseService.onModuleDestroy();
+  }
 }
 
 async function loginAsAdmin(app: INestApplication): Promise<AuthResponseBody> {
