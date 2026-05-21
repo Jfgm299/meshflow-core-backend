@@ -4,10 +4,10 @@ import { pathToFileURL } from "node:url";
 import type { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
-import * as cookieParser from "cookie-parser";
 import { and, eq, sql } from "drizzle-orm";
 import * as request from "supertest";
 import { AppModule } from "../src/app.module";
+import { setupApplication } from "../src/app.setup";
 import { DatabaseService } from "../src/database/database.service";
 import { appDefinitions, appInstallations, auditLogs } from "../src/database/schema";
 import { APP_INSTALLATION_STATUS } from "../src/database/schema/enums";
@@ -62,7 +62,7 @@ describeDatabase("App installation lifecycle (integration)", () => {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ status: healthStatus === 200 ? "ok" : "down" }));
     });
-    await new Promise<void>((resolveServer) => healthServer?.listen(4010, resolveServer));
+    await new Promise<void>((resolveServer) => healthServer?.listen(14010, resolveServer));
   });
 
   beforeEach(async () => {
@@ -93,22 +93,22 @@ describeDatabase("App installation lifecycle (integration)", () => {
     process.env.REGISTRY_SOURCES = "";
   });
 
-  it("syncs registry fixture then installs expenses successfully with checksum verification", async () => {
+  it("installs the latest available expenses version with checksum verification", async () => {
     app = await createTestApp("valid-registry.json");
     databaseService = createDatabaseService();
     await databaseService.onModuleInit();
     const admin = await loginAsAdmin(app);
     await syncConfiguredRegistry(app, admin.accessToken);
+    await syncRegistryFixture(app, "expenses-v2-registry.json");
 
     await request(app.getHttpServer())
       .post("/my/apps/expenses/install")
       .set("Authorization", `Bearer ${admin.accessToken}`)
-      .send({ version: "1.0.0" })
       .expect(201)
       .expect((response) => {
         const body = response.body as LifecycleResponseBody;
         expect(body.installation.appId).toBe("expenses");
-        expect(body.installation.version).toBe("1.0.0");
+        expect(body.installation.version).toBe("1.1.0");
         expect(body.installation.status).toBe(APP_INSTALLATION_STATUS.INSTALLED);
       });
 
@@ -122,7 +122,7 @@ describeDatabase("App installation lifecycle (integration)", () => {
       actorId: admin.user.id,
       action: AUDIT_ACTION.APP_INSTALL,
       targetType: AUDIT_TARGET_TYPE.APP_INSTALLATION,
-      metadata: { appId: "expenses", version: "1.0.0", reactivated: false }
+      metadata: { appId: "expenses", version: "1.1.0", reactivated: false }
     });
     expect(logs[0]?.targetId).toMatch(/^[0-9a-f-]{36}$/);
     expect(logs[0]?.createdAt).toBeInstanceOf(Date);
@@ -316,6 +316,35 @@ describeDatabase("App installation lifecycle (integration)", () => {
     });
   });
 
+  it("rejects explicit version selection for latest-only lifecycle endpoints", async () => {
+    app = await createTestApp("valid-registry.json");
+    const admin = await loginAsAdmin(app);
+    await syncConfiguredRegistry(app, admin.accessToken);
+
+    await request(app.getHttpServer())
+      .post("/my/apps/expenses/install")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .send({ version: "1.0.0" })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post("/my/apps/expenses/install")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post("/my/apps/expenses/update")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .send({ version: "1.0.0" })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post("/my/apps/expenses/reinstall")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .send({ version: "1.0.0" })
+      .expect(400);
+  });
+
   it("reinstalls an active app by revalidating package, healthcheck, and lifecycle audit", async () => {
     app = await createTestApp("valid-registry.json");
     databaseService = createDatabaseService();
@@ -358,6 +387,46 @@ describeDatabase("App installation lifecycle (integration)", () => {
         toVersion: "1.0.0",
         dataPreserved: true
       }
+    });
+  });
+
+  it("reinstalls an older active app by moving it to latest", async () => {
+    app = await createTestApp("valid-registry.json");
+    databaseService = createDatabaseService();
+    await databaseService.onModuleInit();
+    const admin = await loginAsAdmin(app);
+    await syncConfiguredRegistry(app, admin.accessToken);
+
+    const installResponse = await request(app.getHttpServer())
+      .post("/my/apps/expenses/install")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .expect(201);
+    const installBody = installResponse.body as LifecycleResponseBody;
+
+    await syncRegistryFixture(app, "expenses-v2-registry.json");
+
+    await request(app.getHttpServer())
+      .post("/my/apps/expenses/reinstall")
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .expect(201)
+      .expect((response) => {
+        const body = response.body as LifecycleResponseBody;
+        expect(body.installation.installationId).toBe(installBody.installation.installationId);
+        expect(body.installation.version).toBe("1.1.0");
+        expect(body.installation.latestVersion).toBe("1.1.0");
+        expect(body.installation.updateAvailable).toBe(false);
+      });
+
+    const logs = await databaseService.db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, AUDIT_ACTION.APP_REINSTALL));
+    expect(logs).toHaveLength(1);
+    expect(logs[0]?.metadata).toMatchObject({
+      appId: "expenses",
+      fromVersion: "1.0.0",
+      toVersion: "1.1.0",
+      dataPreserved: true
     });
   });
 
@@ -418,7 +487,7 @@ async function createTestApp(registryFixture: string): Promise<INestApplication>
   process.env.REGISTRY_SOURCES = fixtureUrl(registryFixture);
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
   const app = moduleRef.createNestApplication();
-  app.use(cookieParser());
+  setupApplication(app);
   await app.init();
   return app;
 }
