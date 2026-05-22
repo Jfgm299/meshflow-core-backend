@@ -22,6 +22,13 @@ export interface RegistrySyncFailure {
   reason: string;
 }
 
+export interface DeprecatedVersionsResult {
+  scannedAppDefinitions: number;
+  deprecatedVersions: number;
+  skippedLatestVersions: number;
+  skippedNoAvailableLatest: number;
+}
+
 export interface CatalogAppVersionView {
   version: string;
   status: string;
