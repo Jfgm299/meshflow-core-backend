@@ -11,6 +11,7 @@ import { AppInstallationsService } from "./app-installations.service";
 @Module({
   imports: [DatabaseModule, AppManifestModule, AuditModule, ServiceTokensModule, JwtModule],
   controllers: [AppInstallationsController],
-  providers: [AppInstallationsService, JwtAuthGuard]
+  providers: [AppInstallationsService, JwtAuthGuard],
+  exports: [AppInstallationsService]
 })
 export class AppInstallationsModule {}

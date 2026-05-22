@@ -8,6 +8,7 @@ import { AppGatewayModule } from "./modules/app-gateway/app-gateway.module";
 import { AppJobsModule } from "./modules/app-jobs/app-jobs.module";
 import { AppStorageModule } from "./modules/app-storage/app-storage.module";
 import { AppStoreModule } from "./modules/app-store/app-store.module";
+import { AppVersionPolicyModule } from "./modules/app-version-policy/app-version-policy.module";
 import { AuditModule } from "./modules/audit/audit.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { CoreAppsModule } from "./modules/core-apps/core-apps.module";
@@ -32,6 +33,7 @@ import { ServiceTokensModule } from "./modules/service-tokens/service-tokens.mod
     AppStorageModule,
     AppStoreModule,
     AppInstallationsModule,
+    AppVersionPolicyModule,
     CoreAppsModule,
     AuthModule,
     SettingsModule,
