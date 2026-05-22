@@ -6,12 +6,20 @@ import type { OnApplicationBootstrap } from "@nestjs/common";
 import type { ForceUpdateInstalledAppsResult } from "../app-installations/app-installations.types";
 import type { DeprecatedVersionsResult, RegistrySyncResult } from "../app-registry/app-registry.types";
 
-interface AppVersionPolicyStartupResult {
+export const APP_VERSION_POLICY_PHASE = {
+  REGISTRY_SYNC: "registry-sync",
+  FORCE_UPDATE: "force-update",
+  DEPRECATION: "deprecation"
+} as const;
+
+export type AppVersionPolicyPhase = (typeof APP_VERSION_POLICY_PHASE)[keyof typeof APP_VERSION_POLICY_PHASE];
+
+export interface AppVersionPolicyStartupResult {
   completed: boolean;
   syncResult?: RegistrySyncResult;
   forceUpdateResult?: ForceUpdateInstalledAppsResult;
   deprecatedVersionsResult?: DeprecatedVersionsResult;
-  stoppedAt?: string;
+  stoppedAt?: AppVersionPolicyPhase;
   reason?: string;
 }
 
@@ -36,7 +44,7 @@ export class AppVersionPolicyStartupService implements OnApplicationBootstrap {
 
     const syncResult = await this.syncRegistrySources();
     if (!syncResult.completed || !syncResult.result) {
-      return this.stopAfterFailure("registry-sync", syncResult.reason);
+      return this.stopAfterFailure(APP_VERSION_POLICY_PHASE.REGISTRY_SYNC, syncResult.reason);
     }
 
     if (syncResult.result.failedApps.length > 0) {
@@ -49,14 +57,14 @@ export class AppVersionPolicyStartupService implements OnApplicationBootstrap {
       return {
         completed: false,
         syncResult: syncResult.result,
-        stoppedAt: "registry-sync",
+        stoppedAt: APP_VERSION_POLICY_PHASE.REGISTRY_SYNC,
         reason: "Registry sync reported failed apps"
       };
     }
 
     const forceUpdateResult = await this.forceUpdateInstallations();
     if (!forceUpdateResult.completed || !forceUpdateResult.result) {
-      return this.stopAfterFailure("force-update", forceUpdateResult.reason, syncResult.result);
+      return this.stopAfterFailure(APP_VERSION_POLICY_PHASE.FORCE_UPDATE, forceUpdateResult.reason, syncResult.result);
     }
 
     if (forceUpdateResult.result.failed > 0) {
@@ -70,7 +78,7 @@ export class AppVersionPolicyStartupService implements OnApplicationBootstrap {
     const deprecatedVersionsResult = await this.deprecateNonLatestVersions();
     if (!deprecatedVersionsResult.completed || !deprecatedVersionsResult.result) {
       return this.stopAfterFailure(
-        "deprecation",
+        APP_VERSION_POLICY_PHASE.DEPRECATION,
         deprecatedVersionsResult.reason,
         syncResult.result,
         forceUpdateResult.result
@@ -154,7 +162,7 @@ export class AppVersionPolicyStartupService implements OnApplicationBootstrap {
   }
 
   private stopAfterFailure(
-    stoppedAt: string,
+    stoppedAt: AppVersionPolicyPhase,
     reason = "Unknown startup policy failure",
     syncResult?: RegistrySyncResult,
     forceUpdateResult?: ForceUpdateInstalledAppsResult
