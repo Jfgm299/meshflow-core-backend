@@ -1,12 +1,14 @@
 import { ForbiddenException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { AppVersionPolicyStartupService } from "../app-version-policy/app-version-policy-startup.service";
-import { AppRegistryService } from "../app-registry/app-registry.service";
 import { RolesGuard } from "../auth/roles.guard";
 import { ROLE_NAME } from "../roles/role.constants";
 import { AppStoreController } from "./app-store.controller";
 import type { ExecutionContext } from "@nestjs/common";
-import type { AppVersionPolicyStartupResult } from "../app-version-policy/app-version-policy-startup.service";
+import type {
+  AppVersionPolicyStartupResult,
+  AppVersionPolicyStartupService
+} from "../app-version-policy/app-version-policy-startup.service";
+import type { AppRegistryService } from "../app-registry/app-registry.service";
 import type { RoleName } from "../roles/role.constants";
 
 type MockAppRegistryService = Pick<AppRegistryService, "listCatalogApps" | "syncConfiguredSources">;
