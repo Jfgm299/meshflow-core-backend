@@ -11,6 +11,8 @@ import {
 } from "@nestjs/swagger";
 import { AppRegistryService } from "../app-registry/app-registry.service";
 import type { CatalogAppView, RegistrySyncResult } from "../app-registry/app-registry.types";
+import { AppVersionPolicyStartupService } from "../app-version-policy/app-version-policy-startup.service";
+import type { AppVersionPolicyStartupResult } from "../app-version-policy/app-version-policy-startup.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { Roles } from "../auth/roles.decorator";
 import { RolesGuard } from "../auth/roles.guard";
@@ -21,7 +23,10 @@ import { ROLE_NAME } from "../roles/role.constants";
 @UseGuards(JwtAuthGuard)
 @Controller("app-store")
 export class AppStoreController {
-  constructor(private readonly appRegistryService: AppRegistryService) {}
+  constructor(
+    private readonly appRegistryService: AppRegistryService,
+    private readonly appVersionPolicyStartupService: AppVersionPolicyStartupService
+  ) {}
 
   @Get("apps")
   @ApiOperation({
@@ -69,5 +74,20 @@ export class AppStoreController {
   @ApiForbiddenResponse({ description: "The authenticated user is not an administrator." })
   async sync(): Promise<RegistrySyncResult> {
     return this.appRegistryService.syncConfiguredSources();
+  }
+
+  @Post("version-policy/run")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(ROLE_NAME.ADMIN)
+  @ApiOperation({
+    summary: "Run latest-only app version policy",
+    description:
+      "Admin-only operation that manually runs the same latest-only orchestration used at startup: registry sync, installation force-update, and non-latest version deprecation. The response includes phase counters for operational debugging."
+  })
+  @ApiOkResponse({ description: "Latest-only policy run completed or stopped with phase details and counters." })
+  @ApiUnauthorizedResponse({ description: "A valid bearer access token is required." })
+  @ApiForbiddenResponse({ description: "The authenticated user is not an administrator." })
+  async runVersionPolicy(): Promise<AppVersionPolicyStartupResult> {
+    return this.appVersionPolicyStartupService.runStartupPolicy();
   }
 }

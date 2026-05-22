@@ -5,6 +5,7 @@ import { AppVersionPolicyStartupService } from "./app-version-policy-startup.ser
 
 @Module({
   imports: [AppRegistryModule, AppInstallationsModule],
-  providers: [AppVersionPolicyStartupService]
+  providers: [AppVersionPolicyStartupService],
+  exports: [AppVersionPolicyStartupService]
 })
 export class AppVersionPolicyModule {}
