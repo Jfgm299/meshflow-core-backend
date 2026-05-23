@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { BadRequestException, Injectable } from "@nestjs/common";
-import Ajv from "ajv";
+import Ajv2020 from "ajv/dist/2020";
 import * as semver from "semver";
 import { APP_MANIFEST_SCHEMA } from "./app-manifest.schema";
 import type { AppManifest, ResolvedAppManifest } from "./app-manifest.types";
@@ -10,7 +10,7 @@ const CURRENT_CORE_VERSION = "1.0.0";
 
 @Injectable()
 export class AppManifestService {
-  private readonly ajv = new Ajv({ allErrors: true });
+  private readonly ajv = new Ajv2020({ allErrors: true });
   private readonly validateManifest = this.ajv.compile<AppManifest>(APP_MANIFEST_SCHEMA);
 
   validate(input: unknown): AppManifest {

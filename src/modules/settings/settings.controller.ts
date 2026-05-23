@@ -1,18 +1,25 @@
-import { Body, Controller, Get, Patch, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Patch, UseGuards } from "@nestjs/common";
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiBody,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiParam,
   ApiUnauthorizedResponse,
   ApiTags
 } from "@nestjs/swagger";
 import { CurrentUser } from "../auth/current-user.decorator";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import type { AuthenticatedUser } from "../auth/auth.types";
-import { UpdateSettingsRequestDto } from "./settings.dto";
-import { SettingsService, type UserSettingsProfile } from "./settings.service";
+import {
+  ConfigurableAppSettingsDetailDto,
+  ConfigurableAppSummaryDto,
+  UpdateSettingsRequestDto
+} from "./settings.dto";
+import type { ConfigurableAppSettingsDetail, ConfigurableAppSummary, UserSettingsProfile } from "./settings.service";
+import { SettingsService } from "./settings.service";
 
 @ApiTags("settings")
 @ApiBearerAuth()
@@ -31,6 +38,39 @@ export class SettingsController {
   @ApiUnauthorizedResponse({ description: "A valid bearer access token is required." })
   async getMySettings(@CurrentUser() user: AuthenticatedUser): Promise<UserSettingsProfile> {
     return this.settingsService.getUserSettings(user.id);
+  }
+
+  @Get("apps")
+  @ApiOperation({
+    summary: "List configurable installed apps",
+    description:
+      "Returns active apps installed by the authenticated user that have a persisted settings schema. Apps without persisted schemas are excluded from this Settings V2 discovery contract."
+  })
+  @ApiOkResponse({
+    description: "Configurable apps installed by the authenticated user.",
+    type: ConfigurableAppSummaryDto,
+    isArray: true
+  })
+  @ApiUnauthorizedResponse({ description: "A valid bearer access token is required." })
+  async listConfigurableApps(@CurrentUser() user: AuthenticatedUser): Promise<ConfigurableAppSummary[]> {
+    return this.settingsService.listConfigurableApps(user.id);
+  }
+
+  @Get("apps/:appId")
+  @ApiOperation({
+    summary: "Get installed app settings detail",
+    description:
+      "Returns app metadata, the persisted settings schema, and current non-secret settings values for one active app installed by the authenticated user. Missing settings rows default to an empty object."
+  })
+  @ApiParam({ name: "appId", description: "Stable app identifier for an installed configurable app." })
+  @ApiOkResponse({ description: "Settings metadata and current values for the app.", type: ConfigurableAppSettingsDetailDto })
+  @ApiUnauthorizedResponse({ description: "A valid bearer access token is required." })
+  @ApiNotFoundResponse({ description: "The app is not installed by the user or has no persisted settings schema." })
+  async getConfigurableAppSettings(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("appId") appId: string
+  ): Promise<ConfigurableAppSettingsDetail> {
+    return this.settingsService.getConfigurableAppSettings(user.id, appId);
   }
 
   @Patch("me")
