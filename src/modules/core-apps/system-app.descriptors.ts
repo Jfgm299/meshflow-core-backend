@@ -59,6 +59,22 @@ export interface SystemAppDescriptor {
   manifest: SystemAppManifestDescriptor;
 }
 
+export const SYSTEM_APP_SETTINGS_SCHEMAS: Record<CoreAppId, Record<string, unknown>> = {
+  [CORE_APP_ID.APP_STORE]: {
+    type: "object",
+    additionalProperties: false,
+    properties: {}
+  },
+  [CORE_APP_ID.SETTINGS]: {
+    type: "object",
+    additionalProperties: false,
+    properties: {}
+  }
+};
+
+export const getSystemAppSettingsSchema = (appId: CoreAppId): Record<string, unknown> =>
+  SYSTEM_APP_SETTINGS_SCHEMAS[appId];
+
 const createSystemAppDescriptor = (
   appId: CoreAppId,
   name: string,

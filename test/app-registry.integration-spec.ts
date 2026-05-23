@@ -10,7 +10,7 @@ import { and, eq, sql } from "drizzle-orm";
 import * as request from "supertest";
 import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
-import { appDefinitions, appJobDefinitions, appVersions } from "../src/database/schema";
+import { appDefinitions, appJobDefinitions, appSettingsSchemas, appVersions } from "../src/database/schema";
 import { APP_VERSION_STATUS, type AppVersionStatus } from "../src/database/schema/enums";
 import { AppRegistryService } from "../src/modules/app-registry/app-registry.service";
 
@@ -133,6 +133,67 @@ describeDatabase("App registry sync (integration)", () => {
         scheduleJson: { type: "daily", time: "03:30", timezone: "UTC" },
         enabled: true,
         timeoutMs: 5000
+      })
+    ]);
+  });
+
+  it("persists resolved settings schemas during registry sync", async () => {
+    const registryUrl = await writeRegistryFixture(tempRegistryDir, "settings-schema-app", []);
+
+    await expect(appRegistryService.syncSources([registryUrl])).resolves.toEqual({
+      syncedApps: 1,
+      syncedVersions: 1,
+      failedApps: []
+    });
+
+    await expect(readSettingsSchemas("settings-schema-app")).resolves.toEqual([
+      expect.objectContaining({
+        schemaUrl: pathToFileURL(resolve(tempRegistryDir, "settings-schema-app-1.0.0-settings.schema.json")).toString(),
+        schemaJson: { type: "object", additionalProperties: false, properties: {} }
+      })
+    ]);
+  });
+
+  it("fails registry sync when the settings schema is invalid", async () => {
+    const registryUrl = await writeRegistryFixture(tempRegistryDir, "invalid-settings-schema-app", [], "1.0.0", {
+      type: "invalid-json-schema-type"
+    });
+
+    await expect(appRegistryService.syncSources([registryUrl])).resolves.toEqual({
+      syncedApps: 0,
+      syncedVersions: 0,
+      failedApps: [
+        expect.objectContaining({
+          appId: "invalid-settings-schema-app"
+        })
+      ]
+    });
+  });
+
+  it("stores settings schemas per app version", async () => {
+    const appId = "versioned-settings-schema-app";
+    const firstRegistryUrl = await writeRegistryFixture(tempRegistryDir, appId, [], "1.0.0", {
+      type: "object",
+      additionalProperties: false,
+      properties: { first: { type: "string" } }
+    });
+    const secondRegistryUrl = await writeRegistryFixture(tempRegistryDir, appId, [], "1.1.0", {
+      type: "object",
+      additionalProperties: false,
+      properties: { second: { type: "boolean" } }
+    });
+
+    await appRegistryService.syncSources([firstRegistryUrl]);
+    await appRegistryService.syncSources([secondRegistryUrl]);
+
+    await expect(readSettingsSchemas(appId)).resolves.toEqual([
+      expect.objectContaining({
+        version: "1.0.0",
+        schemaJson: { type: "object", additionalProperties: false, properties: { first: { type: "string" } } }
+      }),
+      expect.objectContaining({
+        version: "1.1.0",
+        schemaJson: { type: "object", additionalProperties: false, properties: { second: { type: "boolean" } } }
       })
     ]);
   });
@@ -317,6 +378,22 @@ describeDatabase("App registry sync (integration)", () => {
       .where(eq(appDefinitions.appId, appId))
       .orderBy(appVersions.version) as Promise<Array<{ version: string; status: AppVersionStatus }>>;
   }
+
+  async function readSettingsSchemas(
+    appId: string
+  ): Promise<Array<{ version: string; schemaUrl: string; schemaJson: unknown }>> {
+    return databaseService.db
+      .select({
+        version: appVersions.version,
+        schemaUrl: appSettingsSchemas.schemaUrl,
+        schemaJson: appSettingsSchemas.schemaJson
+      })
+      .from(appSettingsSchemas)
+      .innerJoin(appVersions, eq(appSettingsSchemas.appVersionId, appVersions.id))
+      .innerJoin(appDefinitions, eq(appVersions.appDefinitionId, appDefinitions.id))
+      .where(eq(appDefinitions.appId, appId))
+      .orderBy(appVersions.version);
+  }
 });
 
 interface ManifestJobFixture {
@@ -359,10 +436,12 @@ async function writeRegistryFixture(
   directory: string,
   appId: string,
   jobs: ManifestJobFixture[],
-  version = "1.0.0"
+  version = "1.0.0",
+  settingsSchema: Record<string, unknown> = { type: "object", additionalProperties: false, properties: {} }
 ): Promise<string> {
   const manifestFileName = `${appId}-${version}-manifest.json`;
   const registryFileName = `${appId}-${version}-registry.json`;
+  const settingsSchemaFileName = `${appId}-${version}-settings.schema.json`;
 
   await writeFile(
     resolve(directory, manifestFileName),
@@ -381,7 +460,7 @@ async function writeRegistryFixture(
           openapiPath: "/openapi.json"
         },
         permissions: [],
-        settings: { schema: "./settings.schema.json" },
+        settings: { schema: `./${settingsSchemaFileName}` },
         collections: [],
         automations: { manifest: "./automations.json" },
         ...(jobs.length === 0 ? {} : { jobs })
@@ -389,6 +468,11 @@ async function writeRegistryFixture(
       null,
       2
     )
+  );
+
+  await writeFile(
+    resolve(directory, settingsSchemaFileName),
+    JSON.stringify(settingsSchema, null, 2)
   );
 
   await writeFile(
@@ -435,6 +519,7 @@ async function resetDatabase(): Promise<void> {
       audit_logs,
       service_tokens,
       app_settings,
+      app_settings_schemas,
       app_installations,
       app_job_definitions,
       app_collections,

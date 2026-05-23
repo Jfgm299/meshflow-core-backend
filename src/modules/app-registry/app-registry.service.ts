@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -7,7 +8,14 @@ import * as semver from "semver";
 import { and, eq, inArray } from "drizzle-orm";
 import { StructuredLogger } from "../../common/logging/structured-logger";
 import { DatabaseService } from "../../database/database.service";
-import { appCollections, appDefinitions, appJobDefinitions, appPermissions, appVersions } from "../../database/schema";
+import {
+  appCollections,
+  appDefinitions,
+  appJobDefinitions,
+  appPermissions,
+  appSettingsSchemas,
+  appVersions
+} from "../../database/schema";
 import { APP_TYPE, APP_VERSION_STATUS } from "../../database/schema/enums";
 import { AppManifestService } from "../app-manifest/app-manifest.service";
 import { APP_REGISTRY_SCHEMA } from "./app-registry.schema";
@@ -153,6 +161,24 @@ export class AppRegistryService {
           await tx.delete(appPermissions).where(eq(appPermissions.appVersionId, version.id));
           await tx.delete(appCollections).where(eq(appCollections.appVersionId, version.id));
           await tx.delete(appJobDefinitions).where(eq(appJobDefinitions.appVersionId, version.id));
+
+          await tx
+            .insert(appSettingsSchemas)
+            .values({
+              appVersionId: version.id,
+              schemaUrl: resolvedManifest.settingsSchema.schemaUrl,
+              schemaJson: resolvedManifest.settingsSchema.schema,
+              schemaHash: this.hashJson(resolvedManifest.settingsSchema.schema)
+            })
+            .onConflictDoUpdate({
+              target: appSettingsSchemas.appVersionId,
+              set: {
+                schemaUrl: resolvedManifest.settingsSchema.schemaUrl,
+                schemaJson: resolvedManifest.settingsSchema.schema,
+                schemaHash: this.hashJson(resolvedManifest.settingsSchema.schema),
+                updatedAt: new Date()
+              }
+            });
 
           if (resolvedManifest.manifest.permissions.length > 0) {
             await tx.insert(appPermissions).values(
@@ -389,5 +415,9 @@ export class AppRegistryService {
     }
 
     return resolve(dirname(baseUrl), relativePath);
+  }
+
+  private hashJson(value: Record<string, unknown>): string {
+    return createHash("sha256").update(JSON.stringify(value)).digest("hex");
   }
 }

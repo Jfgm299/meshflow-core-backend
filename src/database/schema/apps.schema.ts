@@ -111,6 +111,26 @@ export const appCollections = pgTable(
   })
 );
 
+export const appSettingsSchemas = pgTable(
+  "app_settings_schemas",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    appVersionId: uuid("app_version_id")
+      .notNull()
+      .references(() => appVersions.id, { onDelete: "cascade" }),
+    schemaUrl: text("schema_url").notNull(),
+    schemaJson: jsonb("schema_json").notNull(),
+    schemaHash: text("schema_hash"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => ({
+    appSettingsSchemaVersionUnique: uniqueIndex("app_settings_schemas_app_version_id_unique_idx").on(
+      table.appVersionId
+    )
+  })
+);
+
 export const appJobDefinitions = pgTable(
   "app_job_definitions",
   {
@@ -225,8 +245,16 @@ export const appVersionsRelations = relations(appVersions, ({ one, many }) => ({
   }),
   permissions: many(appPermissions),
   collections: many(appCollections),
+  settingsSchema: one(appSettingsSchemas),
   jobDefinitions: many(appJobDefinitions),
   installations: many(appInstallations)
+}));
+
+export const appSettingsSchemasRelations = relations(appSettingsSchemas, ({ one }) => ({
+  appVersion: one(appVersions, {
+    fields: [appSettingsSchemas.appVersionId],
+    references: [appVersions.id]
+  })
 }));
 
 export const appJobDefinitionsRelations = relations(appJobDefinitions, ({ one, many }) => ({

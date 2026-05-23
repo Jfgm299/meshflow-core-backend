@@ -43,6 +43,9 @@ export class AppManifestService {
   async loadFromUrl(manifestUrl: string): Promise<ResolvedAppManifest> {
     const manifestJson = await this.readJson(manifestUrl);
     const manifest = this.validate(manifestJson);
+    const settingsSchemaUrl = this.resolveRelativeUrl(manifestUrl, manifest.settings.schema);
+    const settingsSchema = await this.readJson(settingsSchemaUrl);
+    this.validateSettingsSchema(settingsSchema, settingsSchemaUrl);
     const collectionSchemas = await Promise.all(
       manifest.collections.map(async (collection) => ({
         name: collection.name,
@@ -50,7 +53,26 @@ export class AppManifestService {
       }))
     );
 
-    return { manifest, collectionSchemas };
+    return {
+      manifest,
+      settingsSchema: {
+        schemaUrl: settingsSchemaUrl,
+        schema: settingsSchema
+      },
+      collectionSchemas
+    };
+  }
+
+  validateSettingsSchema(schema: Record<string, unknown>, schemaUrl: string): void {
+    try {
+      this.ajv.compile(schema);
+    } catch (error) {
+      throw new BadRequestException({
+        code: "APP_SETTINGS_SCHEMA_INVALID",
+        schemaUrl,
+        message: error instanceof Error ? error.message : "Invalid settings schema"
+      });
+    }
   }
 
   private validateServiceBaseUrl(baseUrl: string): void {
