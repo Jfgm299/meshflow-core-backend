@@ -6,7 +6,8 @@ export const USER_STATUS = {
 export type UserStatus = (typeof USER_STATUS)[keyof typeof USER_STATUS];
 
 export const APP_TYPE = {
-  REMOTE_SERVICE: "remote-service"
+  REMOTE_SERVICE: "remote-service",
+  SYSTEM_CORE: "system-core"
 } as const;
 
 export type AppType = (typeof APP_TYPE)[keyof typeof APP_TYPE];
