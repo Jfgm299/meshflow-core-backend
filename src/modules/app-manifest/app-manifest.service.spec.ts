@@ -57,8 +57,20 @@ describe("AppManifestService", () => {
 
     expect(result.manifest.id).toBe("expenses");
     expect(result.manifest.type).toBe("remote-service");
+    expect(result.settingsSchema.schemaUrl).toBe(
+      pathToFileURL(resolve(fixturesPath, "expenses-settings.schema.json")).toString()
+    );
+    expect(result.settingsSchema.schema).toEqual(
+      expect.objectContaining({ type: "object", additionalProperties: false })
+    );
     expect(result.collectionSchemas).toHaveLength(1);
     expect(result.collectionSchemas[0]?.name).toBe("expenses");
+  });
+
+  it("rejects invalid settings schemas while loading manifests", async () => {
+    const manifestUrl = pathToFileURL(resolve(fixturesPath, "invalid-settings-schema-manifest.json")).toString();
+
+    await expect(service.loadFromUrl(manifestUrl)).rejects.toThrow();
   });
 
   it("rejects invalid manifests", () => {

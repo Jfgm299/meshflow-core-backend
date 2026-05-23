@@ -1,9 +1,14 @@
+import { createHash } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { and, eq } from "drizzle-orm";
 import { DatabaseService, type DatabaseTransaction } from "../../database/database.service";
-import { appDefinitions, appInstallations, appSettings, appVersions } from "../../database/schema";
+import { appDefinitions, appInstallations, appSettings, appSettingsSchemas, appVersions } from "../../database/schema";
 import { APP_INSTALLATION_STATUS, APP_VERSION_STATUS } from "../../database/schema/enums";
-import { SYSTEM_APP_DESCRIPTORS, type SystemAppDescriptor } from "./system-app.descriptors";
+import {
+  getSystemAppSettingsSchema,
+  SYSTEM_APP_DESCRIPTORS,
+  type SystemAppDescriptor
+} from "./system-app.descriptors";
 
 interface CoreAppVersionRecord {
   appDefinitionId: string;
@@ -122,9 +127,33 @@ export class CoreAppsService {
       throw new Error(`Failed to ensure core app version ${coreApp.appId}`);
     }
 
+    const settingsSchema = getSystemAppSettingsSchema(coreApp.appId);
+
+    await tx
+      .insert(appSettingsSchemas)
+      .values({
+        appVersionId: version.id,
+        schemaUrl: coreApp.manifest.settings.schema,
+        schemaJson: settingsSchema,
+        schemaHash: this.hashJson(settingsSchema)
+      })
+      .onConflictDoUpdate({
+        target: appSettingsSchemas.appVersionId,
+        set: {
+          schemaUrl: coreApp.manifest.settings.schema,
+          schemaJson: settingsSchema,
+          schemaHash: this.hashJson(settingsSchema),
+          updatedAt: new Date()
+        }
+      });
+
     return {
       appDefinitionId: definition.id,
       appVersionId: version.id
     };
+  }
+
+  private hashJson(value: Record<string, unknown>): string {
+    return createHash("sha256").update(JSON.stringify(value)).digest("hex");
   }
 }

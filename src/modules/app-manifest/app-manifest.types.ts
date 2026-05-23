@@ -71,7 +71,13 @@ export interface ResolvedAppCollectionSchema {
   schema: Record<string, unknown>;
 }
 
+export interface ResolvedAppSettingsSchema {
+  schemaUrl: string;
+  schema: Record<string, unknown>;
+}
+
 export interface ResolvedAppManifest {
   manifest: AppManifest;
+  settingsSchema: ResolvedAppSettingsSchema;
   collectionSchemas: ResolvedAppCollectionSchema[];
 }

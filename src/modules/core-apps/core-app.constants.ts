@@ -5,4 +5,4 @@ export const CORE_APP_ID = {
 
 export type CoreAppId = (typeof CORE_APP_ID)[keyof typeof CORE_APP_ID];
 
-export const CORE_APP_VERSION = "1.1.0";
+export const CORE_APP_VERSION = "1.2.0";
